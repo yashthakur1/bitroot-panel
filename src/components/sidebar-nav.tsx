@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Box, Cloud, Database, Github, HardDrive, Laptop, PanelsTopLeft, Plus, Recycle, Server, Settings, ShieldCheck, GitBranch } from 'lucide-react';
+import { Box, Cloud, Database, Github, HardDrive, Laptop, PanelsTopLeft, Plus, Recycle, Server, Settings, ShieldCheck, GitBranch, Cylinder } from 'lucide-react';
 
 interface Item {
   name: string;
@@ -73,6 +73,12 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
         href: '/dashboard/pocketbase',
         icon: <Database size={18} />,
         match: (p) => p.startsWith('/dashboard/pocketbase'),
+      },
+      {
+        name: 'PostgreSQL',
+        href: '/dashboard/postgres',
+        icon: <Cylinder size={18} />,
+        match: (p) => p.startsWith('/dashboard/postgres'),
       },
       {
         name: 'Storage',

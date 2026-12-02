@@ -17,6 +17,7 @@ handled at runtime, not in separate branches.
 | **Storage** | S3-compatible buckets via [Garage](https://garagehq.deuxfleurs.fr/), with size limits, browser previews and presigned share links |
 | **Routes** | Cloudflare Tunnel ingress and DNS, with an edge cache rule for published buckets |
 | **PocketBase** | A shared database with per-project isolation and backups |
+| **PostgreSQL** | One cluster (PostgreSQL 18, under pm2) with a database and owner per app, least-privilege read/write users, nightly `pg_dump` backups with an optional S3/R2 copy, restore-as-new, and a TCP route behind Cloudflare Access for Hyperdrive — no open ports |
 | **IAM** | Cloudflare Access policies, so the panel itself is not open to the internet |
 | **Residue** | What a removal left behind — DNS records, files, keys — and a way to finish the job |
 

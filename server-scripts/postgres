@@ -1,0 +1,352 @@
+#!/usr/bin/env bash
+# postgres — the panel's PostgreSQL engine.
+#
+# One cluster, owned by the panel's own user, supervised by pm2 like every
+# other daemon here. The panel never builds a psql command line itself: it calls
+# these verbs with names it has already validated, and anything carrying a
+# secret (SQL with a password in it, S3 keys) arrives on stdin.
+#
+#   postgres setup              install + init + schedule, as one streamed sequence
+#   postgres install            install PostgreSQL binaries (apt on Ubuntu, pkg on Termux)
+#   postgres init               create the cluster, configure it and start it under pm2
+#   postgres status             key=value facts about the engine
+#   postgres sql <db>           run SQL from stdin as the cluster superuser (tab-separated, unaligned)
+#   postgres backup [db ...]    pg_dump each database (all of them when none is named)
+#   postgres backups            list backup files: db|file|bytes|mtime
+#   postgres restore <file> <db> <role> [--keep-acl]
+#                               load a dump into an existing, empty database as <role>
+#   postgres schedule [cron]    run `backup` nightly under pm2 (default 30 3 * * *)
+#   postgres offsite-set        read backup.env contents from stdin (S3 copy of each backup)
+#
+# Steps for the streaming UI use the markers in docs/streaming-progress.md.
+set -euo pipefail
+
+PG_MAJOR="${BITPANEL_PG_MAJOR:-18}"
+ROOT="$HOME/apps/postgres"
+DATA="$ROOT/data"
+RUN="$ROOT/run"
+PORT="${BITPANEL_PG_PORT:-5432}"
+BACKUPS="$HOME/backups/postgres"
+KEEP="${BITPANEL_PG_KEEP:-14}"
+OFFSITE_ENV="$ROOT/backup.env"
+
+
+# Step markers (docs/streaming-progress.md). BASE offsets the numbers so
+# `setup` can run several verbs as one continuously numbered sequence.
+BASE=0; IN_SETUP=""
+steps() { [ -n "$IN_SETUP" ] || echo "[[STEPS:$1]]"; }
+step() { echo "[[STEP:$((BASE + $1)):$2]]"; }
+ok() { echo "[[OK:$((BASE + $1))]]"; }
+fail() { echo "[[FAIL:$((BASE + $1)):$2]]"; }
+
+die() { echo "error: $*" >&2; exit 1; }
+is_termux() { [ -n "${PREFIX:-}" ] && [[ "$PREFIX" == *com.termux* ]]; }
+
+# The binaries' directory. Ubuntu keeps every major side by side under
+# /usr/lib/postgresql/<major>/bin and puts only wrappers on PATH, and those
+# wrappers want a system cluster this panel deliberately does not create.
+pg_bin() {
+	if [ -x "/usr/lib/postgresql/$PG_MAJOR/bin/postgres" ]; then
+		echo "/usr/lib/postgresql/$PG_MAJOR/bin"
+	elif command -v postgres >/dev/null 2>&1; then
+		dirname "$(command -v postgres)"
+	else
+		return 1
+	fi
+}
+
+need_bin() { PGBIN=$(pg_bin) || die "PostgreSQL is not installed — run: postgres install"; }
+need_db_name() { [[ "${1:-}" =~ ^[a-z][a-z0-9_]{0,62}$ ]] || die "invalid database name: ${1:-}"; }
+need_role_name() { [[ "${1:-}" =~ ^[a-z][a-z0-9_]{0,62}$ ]] || die "invalid role name: ${1:-}"; }
+
+psql_su() {
+	# -X: ignore any ~/.psqlrc. Superuser over the socket with peer auth, so the
+	# panel holds no admin password at all.
+	"$PGBIN/psql" -X -q -v ON_ERROR_STOP=1 -h "$RUN" -p "$PORT" -U "$(whoami)" "$@"
+}
+
+running() { [ -n "${PGBIN:-}" ] && "$PGBIN/pg_isready" -q -h "$RUN" -p "$PORT" >/dev/null 2>&1; }
+
+# ─── install ─────────────────────────────────────────────────────────────────
+
+cmd_install() {
+	steps 2
+	step 1 "Add the PostgreSQL package source"
+	if is_termux; then
+		echo "Termux packages PostgreSQL itself; nothing to add."
+	elif [ -x "/usr/lib/postgresql/$PG_MAJOR/bin/postgres" ]; then
+		echo "PostgreSQL $PG_MAJOR is already installed."
+	else
+		command -v sudo >/dev/null || { fail 1 "sudo is required to install packages"; exit 1; }
+		. /etc/os-release
+		CODENAME="${VERSION_CODENAME:-}"
+		[ -n "$CODENAME" ] || { fail 1 "could not tell which Ubuntu/Debian release this is"; exit 1; }
+		# Ubuntu's own archive stops at an older major; the PostgreSQL project's
+		# repository carries every supported one for every supported release.
+		sudo install -d /usr/share/postgresql-common/pgdg
+		sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+			https://www.postgresql.org/media/keys/ACCC4CF8.asc
+		echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${CODENAME}-pgdg main" \
+			| sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+		# The Debian packages create and start a "main" cluster on 5432 by default.
+		# This panel runs its own, under pm2, so stop that from ever existing.
+		sudo install -d /etc/postgresql-common/createcluster.d
+		echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.d/bitpanel.conf >/dev/null
+	fi
+	ok 1
+
+	step 2 "Install PostgreSQL $PG_MAJOR"
+	if is_termux; then
+		pkg install -y postgresql || { fail 2 "pkg could not install postgresql"; exit 1; }
+	elif [ ! -x "/usr/lib/postgresql/$PG_MAJOR/bin/postgres" ]; then
+		sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+		sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+			"postgresql-$PG_MAJOR" "postgresql-client-$PG_MAJOR" \
+			|| { fail 2 "apt could not install postgresql-$PG_MAJOR"; exit 1; }
+	fi
+	need_bin
+	"$PGBIN/postgres" --version
+	ok 2
+}
+
+# ─── init ────────────────────────────────────────────────────────────────────
+
+# Sized from the machine, because this shares it with the panel and every app:
+# an eighth of RAM for shared buffers is conservative next to the usual quarter.
+write_config() {
+	local mem_mb shared cache
+	mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 2048)
+	shared=$(( mem_mb / 8 )); [ "$shared" -lt 128 ] && shared=128; [ "$shared" -gt 2048 ] && shared=2048
+	cache=$(( mem_mb / 2 ))
+	cat > "$DATA/bitpanel.conf" <<-EOF
+	# Written by the panel (postgres init). Regenerated on every init; put your own
+	# overrides in postgresql.auto.conf with ALTER SYSTEM instead.
+	listen_addresses = '127.0.0.1'
+	port = $PORT
+	unix_socket_directories = '$RUN'
+	password_encryption = 'scram-sha-256'
+	ssl = on
+	ssl_cert_file = 'server.crt'
+	ssl_key_file = 'server.key'
+	max_connections = 100
+	shared_buffers = ${shared}MB
+	effective_cache_size = ${cache}MB
+	work_mem = 8MB
+	maintenance_work_mem = 128MB
+	# pm2 captures stderr, so the logs land in "pm2 logs postgres".
+	logging_collector = off
+	log_line_prefix = '%m [%p] %q%u@%d '
+	log_min_duration_statement = 1000
+	log_lock_waits = on
+	EOF
+	grep -q "include_if_exists = 'bitpanel.conf'" "$DATA/postgresql.conf" \
+		|| echo "include_if_exists = 'bitpanel.conf'" >> "$DATA/postgresql.conf"
+}
+
+cmd_init() {
+	need_bin
+	steps 3
+	step 1 "Create the cluster"
+	mkdir -p "$ROOT" "$RUN" "$BACKUPS"
+	chmod 700 "$ROOT"
+	if [ -f "$DATA/PG_VERSION" ]; then
+		echo "A cluster already exists in $DATA (PostgreSQL $(cat "$DATA/PG_VERSION")); keeping it."
+	else
+		# Superuser named after this OS user, reachable only over the socket with
+		# peer auth. Apps get their own roles with passwords.
+		"$PGBIN/initdb" -D "$DATA" -U "$(whoami)" --encoding=UTF8 --locale=C \
+			--auth-local=peer --auth-host=scram-sha-256 --data-checksums \
+			|| { fail 1 "initdb failed"; exit 1; }
+	fi
+	ok 1
+
+	step 2 "Configure"
+	if [ ! -f "$DATA/server.key" ]; then
+		# Self-signed: it encrypts connections from the tunnel and other local
+		# clients. Identity at the edge comes from Cloudflare, not from this cert.
+		openssl req -new -x509 -days 3650 -nodes -subj "/CN=bitpanel-postgres" \
+			-newkey rsa:2048 -keyout "$DATA/server.key" -out "$DATA/server.crt" >/dev/null 2>&1 \
+			|| { fail 2 "openssl could not create the TLS certificate"; exit 1; }
+		chmod 600 "$DATA/server.key"
+	fi
+	write_config
+	echo "listening on 127.0.0.1:$PORT and $RUN"
+	ok 2
+
+	step 3 "Start under pm2"
+	if pm2 describe postgres >/dev/null 2>&1; then
+		pm2 restart postgres --update-env >/dev/null
+	else
+		# SIGINT is a "fast" shutdown for postgres: it rolls back open transactions
+		# and checkpoints. The long kill timeout gives that time to finish before
+		# pm2 would escalate to SIGKILL.
+		pm2 start "$PGBIN/postgres" --name postgres --interpreter none --kill-timeout 60000 -- -D "$DATA" >/dev/null
+	fi
+	for _ in $(seq 1 30); do running && break; sleep 1; done
+	running || { fail 3 "postgres did not come up — see: pm2 logs postgres"; exit 1; }
+	# Postgres lets every role connect to the maintenance databases. App roles
+	# only ever get the one database they were made for, so close these.
+	psql_su -d postgres -c "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC; REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;" >/dev/null
+	pm2 save >/dev/null 2>&1 || true
+	ok 3
+}
+
+# ─── setup ───────────────────────────────────────────────────────────────────
+
+# install + init + nightly schedule. Every part is idempotent, so running it
+# again is also how a broken install is repaired.
+cmd_setup() {
+	echo "[[STEPS:6]]"
+	IN_SETUP=1
+	BASE=0; cmd_install
+	BASE=2; cmd_init
+	BASE=5; step 1 "Schedule nightly backups"
+	cmd_schedule || { fail 1 "pm2 could not schedule the backup job"; exit 1; }
+	ok 1
+}
+
+# ─── status ──────────────────────────────────────────────────────────────────
+
+cmd_status() {
+	local bin installed=no version="" initialized=no up=no size=0 dbs=0 conns=0
+	if bin=$(pg_bin); then installed=yes; PGBIN=$bin; version=$("$bin/postgres" --version | awk '{print $3}'); fi
+	[ -f "$DATA/PG_VERSION" ] && initialized=yes
+	if [ "$installed" = yes ] && running; then
+		up=yes
+		size=$(psql_su -d postgres -At -c "select coalesce(sum(pg_database_size(datname)),0) from pg_database where not datistemplate" 2>/dev/null || echo 0)
+		dbs=$(psql_su -d postgres -At -c "select count(*) from pg_database where not datistemplate and datname <> 'postgres'" 2>/dev/null || echo 0)
+		conns=$(psql_su -d postgres -At -c "select count(*) from pg_stat_activity where backend_type = 'client backend' and pid <> pg_backend_pid()" 2>/dev/null || echo 0)
+	fi
+	echo "installed=$installed"
+	echo "version=$version"
+	echo "major=$PG_MAJOR"
+	echo "initialized=$initialized"
+	echo "running=$up"
+	echo "port=$PORT"
+	echo "socket=$RUN"
+	echo "bytes=$size"
+	echo "databases=$dbs"
+	echo "connections=$conns"
+	echo "schedule=$(pm2 describe postgres-backup >/dev/null 2>&1 && pm2 jlist 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const m=d.match(/^\s*\[/m);const a=JSON.parse(d.slice(m.index));const p=a.find(x=>x.name==="postgres-backup");process.stdout.write(p&&p.pm2_env&&p.pm2_env.cron_restart||"")}catch{}})' || true)"
+	echo "offsite=$([ -s "$OFFSITE_ENV" ] && echo yes || echo no)"
+	echo "keep=$KEEP"
+}
+
+# ─── sql ─────────────────────────────────────────────────────────────────────
+
+cmd_sql() {
+	need_bin
+	need_db_name "${1:-}"
+	running || die "PostgreSQL is not running"
+	# Unaligned, tuples only, tab-separated: the panel parses this. SQL on stdin.
+	psql_su -d "$1" -At -F $'\t'
+}
+
+# ─── backups ─────────────────────────────────────────────────────────────────
+
+# Copy one file to S3-compatible storage (R2, Garage, AWS) with curl's built-in
+# SigV4. Credentials go to curl on stdin as a config file, never on its argv.
+offsite_copy() {
+	local file="$1" key="$2"
+	[ -s "$OFFSITE_ENV" ] || return 0
+	# shellcheck disable=SC1090
+	( set -a; . "$OFFSITE_ENV"; set +a
+	  : "${S3_ENDPOINT:?}" "${S3_BUCKET:?}" "${S3_ACCESS_KEY_ID:?}" "${S3_SECRET_ACCESS_KEY:?}"
+	  printf 'user = "%s:%s"\n' "$S3_ACCESS_KEY_ID" "$S3_SECRET_ACCESS_KEY" \
+	    | curl -fsS -K - --aws-sigv4 "aws:amz:${S3_REGION:-auto}:s3" \
+	        -T "$file" "${S3_ENDPOINT%/}/${S3_BUCKET}/${S3_PREFIX:-}${key}" -o /dev/null )
+}
+
+backup_one() {
+	local db="$1" dir ts out tmp
+	dir="$BACKUPS/$db"; mkdir -p "$dir"; chmod 700 "$BACKUPS" "$dir"
+	ts=$(date -u +%Y%m%d-%H%M%S)
+	out="$dir/$db-$ts.dump"; tmp="$out.partial"
+	# Custom format: compressed, and pg_restore can pick objects out of it.
+	if ! "$PGBIN/pg_dump" -h "$RUN" -p "$PORT" -U "$(whoami)" -Fc -Z 6 -f "$tmp" "$db"; then
+		rm -f "$tmp"; echo "!! $db: pg_dump failed" >&2; return 1
+	fi
+	mv "$tmp" "$out"
+	echo "ok $db $(du -h "$out" | cut -f1) $out"
+	if ! offsite_copy "$out" "$db/$(basename "$out")"; then
+		echo "!! $db: offsite copy failed (the local backup is fine)" >&2
+	fi
+	# Newest $KEEP stay. Names sort by time because the stamp is fixed-width UTC.
+	ls -1 "$dir"/"$db"-*.dump 2>/dev/null | sort | head -n -"$KEEP" | xargs -r rm -f
+}
+
+cmd_backup() {
+	need_bin
+	running || die "PostgreSQL is not running"
+	local dbs=("$@") failed=0
+	if [ ${#dbs[@]} -eq 0 ]; then
+		mapfile -t dbs < <(psql_su -d postgres -At -c "select datname from pg_database where not datistemplate and datname <> 'postgres' order by 1")
+	fi
+	for db in "${dbs[@]}"; do
+		need_db_name "$db"
+		backup_one "$db" || failed=1
+	done
+	[ ${#dbs[@]} -gt 0 ] || echo "no databases to back up"
+	return $failed
+}
+
+cmd_backups() {
+	[ -d "$BACKUPS" ] || exit 0
+	for f in "$BACKUPS"/*/*.dump; do
+		[ -f "$f" ] || continue
+		printf '%s|%s|%s|%s\n' "$(basename "$(dirname "$f")")" "$(basename "$f")" \
+			"$(stat -c %s "$f")" "$(date -u -r "$f" +%Y-%m-%dT%H:%M:%SZ)"
+	done
+}
+
+cmd_restore() {
+	need_bin
+	local file="${1:-}" db="${2:-}" role="${3:-}" acl="--no-acl"
+	[ "${4:-}" = "--keep-acl" ] && acl=""
+	need_db_name "$db"; need_role_name "$role"
+	[[ "$file" != *..* ]] || die "invalid path: $file"
+	[[ "$file" == "$BACKUPS"/* || "$file" == "$HOME"/uploads/* ]] || die "restore only reads from $BACKUPS or ~/uploads"
+	[ -f "$file" ] || die "no such file: $file"
+	running || die "PostgreSQL is not running"
+	# --no-owner + --role: every restored object belongs to the database's own
+	# owner role instead of whoever owned it where the dump was taken.
+	# --exit-on-error: a half-restored database is worse than a failed restore.
+	# shellcheck disable=SC2086
+	"$PGBIN/pg_restore" -h "$RUN" -p "$PORT" -U "$(whoami)" -d "$db" \
+		--no-owner --role="$role" $acl --exit-on-error "$file"
+	echo "restored $(basename "$file") into $db"
+}
+
+cmd_schedule() {
+	local cron="${1:-30 3 * * *}"
+	[[ "$cron" =~ ^[0-9*/,-]+( [0-9*/,-]+){4}$ ]] || die "invalid cron expression: $cron"
+	pm2 delete postgres-backup >/dev/null 2>&1 || true
+	# A one-shot under pm2's cron: no autorestart, so it runs, exits, and waits
+	# for the next tick. pm2 is the scheduler on every platform this runs on;
+	# Termux has no cron daemon.
+	pm2 start "$HOME/bin/postgres" --name postgres-backup --interpreter bash --cron-restart "$cron" --no-autorestart -- backup >/dev/null
+	pm2 save >/dev/null 2>&1 || true
+	echo "nightly backups scheduled: $cron (keeping $KEEP per database)"
+}
+
+cmd_offsite_set() {
+	mkdir -p "$ROOT"
+	# Empty input turns the offsite copy off.
+	( umask 077; cat > "$OFFSITE_ENV.tmp" )
+	if [ -s "$OFFSITE_ENV.tmp" ]; then mv "$OFFSITE_ENV.tmp" "$OFFSITE_ENV"; echo "offsite copy configured"
+	else rm -f "$OFFSITE_ENV.tmp" "$OFFSITE_ENV"; echo "offsite copy turned off"; fi
+}
+
+case "${1:-}" in
+	setup) shift; cmd_setup "$@" ;;
+	install) shift; cmd_install "$@" ;;
+	init) shift; cmd_init "$@" ;;
+	status) shift; cmd_status "$@" ;;
+	sql) shift; cmd_sql "$@" ;;
+	backup) shift; cmd_backup "$@" ;;
+	backups) shift; cmd_backups "$@" ;;
+	restore) shift; cmd_restore "$@" ;;
+	schedule) shift; cmd_schedule "$@" ;;
+	offsite-set) shift; cmd_offsite_set "$@" ;;
+	*) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

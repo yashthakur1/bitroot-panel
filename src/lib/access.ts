@@ -87,9 +87,9 @@ async function zoneId(): Promise<string> {
   return ZONE;
 }
 
-async function cf(path: string, init: RequestInit = {}) {
+async function cf(path: string, init: RequestInit = {}, zoneOverride?: string) {
   if (!TOKEN) throw new Error('Cloudflare credentials not configured');
-  const zone = await zoneId();
+  const zone = zoneOverride ?? (await zoneId());
   const res = await fetch(`https://api.cloudflare.com/client/v4/zones/${zone}${path}`, {
     ...init,
     headers: {
@@ -277,4 +277,50 @@ export async function discoverAccessIdentity(
   if (!team) return null;
 
   return { team, aud: app.aud, app: app.name };
+}
+
+/**
+ * Put a hostname behind Access for machines only: a self-hosted app whose one
+ * policy admits a new service token, with action "non_identity" so no human
+ * login page is ever offered. Built for raw TCP routes (a database behind the
+ * tunnel) where the client is a service such as Hyperdrive, not a browser.
+ *
+ * The token's secret is returned once and never stored by the panel —
+ * Cloudflare will not show it again either, so the caller must hand it over.
+ */
+export async function protectForService(
+  hostname: string,
+  label: string,
+  zone?: string,
+): Promise<{ appId: string; clientId: string; clientSecret: string }> {
+  const token = await cf('/access/service_tokens', {
+    method: 'POST',
+    body: JSON.stringify({ name: label, duration: '8760h' }),
+  }, zone);
+  try {
+    const app = await cf('/access/apps', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: label,
+        domain: hostname,
+        type: 'self_hosted',
+        session_duration: '24h',
+        app_launcher_visible: false,
+        policies: [
+          {
+            name: `${label} service token`,
+            decision: 'non_identity',
+            precedence: 1,
+            include: [{ service_token: { token_id: token.id } }],
+          },
+        ],
+      }),
+    }, zone);
+    return { appId: app.id, clientId: token.client_id, clientSecret: token.client_secret };
+  } catch (e) {
+    // An orphaned token grants nothing, but it clutters the list and expires a
+    // year from now with a warning email about an app that never existed.
+    await cf(`/access/service_tokens/${token.id}`, { method: 'DELETE' }, zone).catch(() => {});
+    throw e;
+  }
 }
