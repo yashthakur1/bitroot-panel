@@ -702,6 +702,54 @@ export async function zoneFor(
  * answered it, which is a 404 on a hostname nobody could account for. Proven on
  * a real machine: after tunnel-remove, the name still resolved.
  */
+/**
+ * Point a hostname at a tunnel with the Cloudflare API, in the zone that owns
+ * the hostname. Returns false when there is no token or no zone, so the caller
+ * can fall back to cloudflared.
+ *
+ * Why not just cloudflared: `cloudflared tunnel route dns` writes into the zone
+ * its certificate was issued for. For a hostname in any other zone it creates
+ * "<hostname>.<cert zone>" instead and reports success, which is how a route
+ * for db-panels.bitroot.org produced db-panels.bitroot.org.bitroot.club.
+ */
+export async function createDnsFor(hostname: string, tunnelId: string): Promise<boolean> {
+  const token = process.env.CF_API_TOKEN;
+  if (!token) return false;
+  const zone = await zoneFor(hostname, token);
+  if (!zone) return false;
+
+  const head = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const target = `${tunnelId}.cfargotunnel.com`;
+  const list = (await (
+    await fetch(`${CF_API}/zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}`, {
+      headers: head,
+      cache: "no-store",
+    })
+  ).json()) as { success?: boolean; result?: Array<{ id: string; type: string; content: string }> };
+  if (!list.success) throw new RouteError(`could not read DNS for ${hostname}`);
+
+  const existing = list.result ?? [];
+  if (existing.some((r) => r.type === "CNAME" && r.content === target)) return true;
+  // Something else already answers for this name. Replacing it would take down
+  // whatever it points at, so that is a decision for the operator, not a side
+  // effect of publishing.
+  if (existing.length) {
+    throw new RouteError(`${hostname} already has a DNS record pointing elsewhere — remove or change it first`);
+  }
+
+  const res = (await (
+    await fetch(`${CF_API}/zones/${zone.id}/dns_records`, {
+      method: "POST",
+      headers: head,
+      body: JSON.stringify({ type: "CNAME", name: hostname, content: target, proxied: true }),
+    })
+  ).json()) as { success?: boolean; errors?: Array<{ message: string }> };
+  if (!res.success) {
+    throw new RouteError(`could not create the DNS record: ${res.errors?.[0]?.message ?? "unknown error"}`);
+  }
+  return true;
+}
+
 export async function deleteDnsFor(hostname: string): Promise<number> {
   const token = process.env.CF_API_TOKEN;
   if (!token) return 0;
@@ -764,6 +812,7 @@ export function realEffects(tunnelId: string): RouteEffects {
     },
 
     createDns: async (hostname) => {
+      if (await createDnsFor(hostname, tunnelId)) return;
       const r = await run(
         `cloudflared tunnel route dns ${shq(tunnelId)} ${shq(hostname)} 2>&1`,
         60_000,
