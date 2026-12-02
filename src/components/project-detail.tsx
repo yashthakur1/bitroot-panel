@@ -12,7 +12,7 @@ import { humanUptime, StatusBadge, type Project } from './project-list';
 import { Shimmer, StatCardsSkeleton } from './skeletons';
 import RemoveDialog, { type RemoveOptions } from './remove-dialog';
 
-type Tab = 'overview' | 'logs' | 'environment';
+type Tab = 'overview' | 'logs' | 'environment' | 'releases';
 
 export default function ProjectDetail({
   name,
@@ -23,7 +23,9 @@ export default function ProjectDetail({
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>(
-    initialTab === 'logs' || initialTab === 'environment' ? initialTab : 'overview',
+    initialTab === 'logs' || initialTab === 'environment' || initialTab === 'releases'
+      ? initialTab
+      : 'overview',
   );
   const [loaded, setLoaded] = useState(false);
   const [project, setProject] = useState<Project | null>(null);
@@ -202,7 +204,7 @@ export default function ProjectDetail({
       </div>
 
       <div className="border-b">
-        {(['overview', 'logs', 'environment'] as Tab[]).map((t) => (
+        {(['overview', 'logs', 'environment', 'releases'] as Tab[]).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
@@ -235,6 +237,7 @@ export default function ProjectDetail({
       {tab === 'overview' && <Overview project={project} actionOutput={actionOutput} />}
       {tab === 'logs' && <Logs name={name} />}
       {tab === 'environment' && <EnvEditor name={name} />}
+      {tab === 'releases' && <Releases name={name} />}
     </div>
   );
 }
@@ -445,6 +448,106 @@ function EnvEditor({ name }: { name: string }) {
         </label>
         {status && <span className="text-sm text-gray-600 dark:text-gray-400">{status}</span>}
       </div>
+    </div>
+  );
+}
+
+interface ReleaseRow {
+  id: string;
+  current: boolean;
+  builtAt: string;
+  commit: string;
+}
+
+// Zero-downtime deploys: each deploy builds in its own folder and nginx only
+// switches once the new build answers. Kept builds can be put back instantly.
+function Releases({ name }: { name: string }) {
+  const [data, setData] = useState<{ enabled: boolean; status: string; releases: ReleaseRow[] } | null>(null);
+  const [busy, setBusy] = useState('');
+  const [message, setMessage] = useState('');
+
+  const load = useCallback(async () => {
+    const res = await fetch(`/api/projects/${name}/releases`);
+    const d = await res.json().catch(() => ({}));
+    if (res.ok) setData(d);
+    else setMessage(d.error ?? 'could not load releases');
+  }, [name]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function act(action: string, id?: string) {
+    setBusy(id ?? action);
+    setMessage('');
+    try {
+      const res = await fetch(`/api/projects/${name}/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, id }),
+      });
+      const d = await res.json().catch(() => ({}));
+      setMessage(res.ok ? (action === 'rollback' ? `Rolled back to ${id}.` : (d.output ?? 'Done.')) : (d.error ?? d.output ?? 'failed'));
+      await load();
+    } finally {
+      setBusy('');
+    }
+  }
+
+  if (!data) return <Shimmer className="h-24 w-full max-w-3xl" />;
+
+  return (
+    <div className="space-y-4 max-w-3xl">
+      <div className="flex items-start justify-between gap-4 rounded-xl border p-4">
+        <div>
+          <div className="text-sm font-medium">
+            Zero-downtime deploys {data.enabled ? 'on' : 'off'}
+          </div>
+          <p className="text-xs text-gray-600 dark:text-gray-400 mt-1 max-w-xl">
+            {data.enabled
+              ? 'Each deploy builds in its own folder and starts beside the live one; nginx switches over only once it answers. A failed build changes nothing.'
+              : 'Deploys rebuild in place and restart, so the service is briefly unavailable. Turning this on moves the port behind nginx at the next deploy (a sub-second handover, once).'}
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          disabled={!!busy}
+          onClick={() => act(data.enabled ? 'disable' : 'enable')}
+        >
+          {busy === 'enable' || busy === 'disable' ? 'Working…' : data.enabled ? 'Turn off' : 'Turn on'}
+        </Button>
+      </div>
+
+      {data.enabled && (
+        <div className="rounded-xl border divide-y">
+          {data.releases.length === 0 && (
+            <div className="p-4 text-sm text-gray-600 dark:text-gray-400">
+              No releases yet. The next deploy creates the first one.
+            </div>
+          )}
+          {data.releases.map((r) => (
+            <div key={r.id} className="flex items-center gap-3 p-3 text-sm">
+              <code className="font-mono text-xs">{r.commit}</code>
+              <span className="text-gray-600 dark:text-gray-400 tabular-nums">
+                {new Date(r.builtAt).toLocaleString()}
+              </span>
+              <span className="ml-auto">
+                {r.current ? (
+                  <span className="text-xs font-medium text-accent-600 dark:text-accent-400">live</span>
+                ) : (
+                  <Button variant="outline" disabled={!!busy} onClick={() => act('rollback', r.id)}>
+                    {busy === r.id ? 'Switching…' : 'Make live'}
+                  </Button>
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {message && (
+        <pre className="text-xs whitespace-pre-wrap rounded-lg bg-gray-50 dark:bg-gray-900 p-3">{message}</pre>
+      )}
     </div>
   );
 }

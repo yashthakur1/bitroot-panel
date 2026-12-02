@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # project — OnePlus cloud server project manager
 # Usage: project <command> [args]
-# Commands: add, clone, deploy, deploy-key, start, stop, restart, status, logs, url, env, remove
+# Commands: add, clone, deploy, deploy-key, zero-downtime, releases, rollback, start, stop, restart, status, logs, url, env, remove
 
 set -e
 
@@ -170,6 +170,7 @@ conf_file() { echo "$PROJECT_CONF_DIR/$1.conf"; }
 
 load_conf() {
   ROOT_DIR=""; BUILD_CMD=""; START_CMD=""; DEPLOY_KEY=""
+  RELEASES=""; APP_PORT=""; STAGE_PORT=""
   local f; f=$(conf_file "$1")
   # shellcheck disable=SC1090
   [ -f "$f" ] && . "$f"
@@ -178,8 +179,8 @@ load_conf() {
 
 save_conf() {
   mkdir -p "$PROJECT_CONF_DIR"
-  printf 'ROOT_DIR=%q\nBUILD_CMD=%q\nSTART_CMD=%q\nDEPLOY_KEY=%q\n' \
-    "$ROOT_DIR" "$BUILD_CMD" "$START_CMD" "$DEPLOY_KEY" > "$(conf_file "$1")"
+  printf 'ROOT_DIR=%q\nBUILD_CMD=%q\nSTART_CMD=%q\nDEPLOY_KEY=%q\nRELEASES=%q\nAPP_PORT=%q\nSTAGE_PORT=%q\n' \
+    "$ROOT_DIR" "$BUILD_CMD" "$START_CMD" "$DEPLOY_KEY" "${RELEASES:-}" "${APP_PORT:-}" "${STAGE_PORT:-}" > "$(conf_file "$1")"
 }
 
 # A folder inside the repo: relative, no "..", nothing a shell would expand.
@@ -221,6 +222,326 @@ link_env() {
   if [ ! -e "$app/.env" ] || [ -L "$app/.env" ]; then
     ln -sfn "$repo/.env" "$app/.env"
   fi
+}
+
+# ─── zero-downtime releases (added by BitPanel) ─────────────────────────────
+# Opt-in per service (`project zero-downtime <name> on`). The service's public
+# port is then held by nginx, which proxies to the app on APP_PORT. A deploy:
+#   1. builds the new commit in its own git worktree under ~/apps/.releases —
+#      the running release is never touched, so a failed build changes nothing;
+#   2. starts it as <name>-next on STAGE_PORT and waits until it answers HTTP;
+#   3. points nginx at STAGE_PORT (graceful reload: in-flight requests finish);
+#   4. restarts <name> from the new release on APP_PORT, waits for it, points
+#      nginx back, and stops <name>-next.
+# Traffic always has a healthy upstream, the pm2 name stays <name>, and the
+# last KEEP_RELEASES builds stay on disk for `project rollback`.
+RELEASES_DIR="$HOME/apps/.releases"
+NGINX_SITES="$HOME/etc/nginx/sites"
+NGINX_CONF="${NGINX_CONF:-$HOME/etc/nginx/nginx.conf}"
+KEEP_RELEASES=3
+RUN_DIR="$HOME/.config/bitroot-panel/run"
+
+# A port that is neither registered nor actually listening.
+unused_port() {
+  local port
+  port=$(next_free_port "$1")
+  while timeout 1 bash -c "</dev/tcp/127.0.0.1/$port" 2>/dev/null; do
+    port=$(next_free_port "$((port + 1))")
+  done
+  echo "$port"
+}
+
+nginx_cmd() {
+  if [ -f "$NGINX_CONF" ]; then nginx -c "$NGINX_CONF" "$@"; else nginx "$@"; fi
+}
+
+reload_nginx() {
+  nginx_cmd -t >/dev/null 2>&1 || { nginx_cmd -t; die "nginx config test failed"; }
+  if nginx_cmd -s reload >/dev/null 2>&1; then
+    :
+  elif pm2 describe nginx >/dev/null 2>&1; then
+    pm2 restart nginx >/dev/null 2>&1
+  else
+    nginx_cmd
+  fi
+}
+
+vhost_file() { echo "$NGINX_SITES/service-$1.conf"; }
+
+# nginx identifiers cannot contain "-".
+ngx_id() { echo "bitpanel_svc_$(echo "$1" | tr -c 'A-Za-z0-9_\n' '_')"; }
+
+write_service_vhost() {
+  local name="$1" port="$2" upstream="$3" id
+  id=$(ngx_id "$name")
+  mkdir -p "$NGINX_SITES" "$HOME/var/log/nginx"
+  cat > "$(vhost_file "$name")" <<EOF
+# $name — managed by BitPanel: zero-downtime front for a service.
+# The upstream port is switched by \`project deploy\`; do not edit by hand.
+upstream $id {
+    server 127.0.0.1:$upstream;
+    keepalive 16;
+}
+map \$http_upgrade \$${id}_connection {
+    default upgrade;
+    ''      '';
+}
+server {
+    listen $port;
+    absolute_redirect off;
+    client_max_body_size 50m;
+    access_log $HOME/var/log/nginx/service-$name.access.log;
+    error_log  $HOME/var/log/nginx/service-$name.error.log;
+
+    location / {
+        proxy_pass http://$id;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$${id}_connection;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$http_x_forwarded_proto;
+        # Server-rendered pages stream; buffering would hold them back.
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+}
+EOF
+}
+
+point_nginx_at() {
+  local name="$1" upstream="$2" f
+  f=$(vhost_file "$name")
+  sed -i "s/^    server 127\.0\.0\.1:[0-9]*;/    server 127.0.0.1:$upstream;/" "$f"
+  reload_nginx
+  echo "  nginx → 127.0.0.1:$upstream"
+}
+
+# Wait until something answers HTTP on the port. Any status below 500 counts:
+# the app is up, even if / redirects or needs a login.
+wait_http() {
+  local port="$1" tries="${2:-45}" code i
+  for i in $(seq 1 "$tries"); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:$port/" 2>/dev/null || true)
+    case "$code" in [1-4][0-9][0-9]) echo "  answering on $port (HTTP $code)"; return 0 ;; esac
+    sleep 2
+  done
+  return 1
+}
+
+# Start one pm2 process for a release. Variables from the project's .env go
+# into the process environment (as `project env` and the panel's env editor
+# do), through a 0600 file that is removed straight after.
+start_release_process() {
+  local pname="$1" cwd="$2" port="$3" cmd="$4" envfile="$5" spec
+  (umask 077; mkdir -p "$RUN_DIR")
+  spec="$RUN_DIR/$pname.json"
+  (umask 077; node - "$pname" "$cwd" "$port" "$cmd" "$envfile" > "$spec") <<'JSEOF'
+const fs = require('fs');
+const [,, name, cwd, port, cmd, envfile] = process.argv;
+const env = {};
+try {
+  for (const raw of fs.readFileSync(envfile, 'utf8').split('\n')) {
+    const m = raw.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/);
+    if (!m) continue;
+    let v = m[2].trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+    env[m[1]] = v;
+  }
+} catch (e) {}
+Object.assign(env, { PORT: String(port), NODE_ENV: 'production' });
+const words = cmd.trim().split(/\s+/);
+process.stdout.write(JSON.stringify({ apps: [{
+  name, cwd, script: words[0], args: words.slice(1).join(' ') || undefined,
+  env, restart_delay: 3000, max_restarts: 10, kill_timeout: 10000,
+}] }));
+JSEOF
+  pm2 delete "$pname" >/dev/null 2>&1 || true
+  pm2 start "$spec" >/dev/null
+  rm -f "$spec"
+}
+
+# Keep ecosystem.config.js pointing at the live release, so `project start`
+# after a stop runs the right build. Secrets stay out of it: the app reads
+# .env itself or gets it from pm2's saved process list.
+sync_ecosystem() {
+  local name="$1" cwd="$2" port="$3" cmd="$4"
+  node - "$ECOSYSTEM" "$name" "$cwd" "$port" "$cmd" <<'JSEOF'
+const fs = require('fs');
+const [,, file, name, cwd, port, cmd] = process.argv;
+let config = { apps: [] };
+try { config = require(file) || config; } catch (e) {}
+if (!Array.isArray(config.apps)) config.apps = [];
+const words = cmd.trim().split(/\s+/);
+const entry = { name, cwd, script: words[0], args: words.slice(1).join(' ') || undefined,
+  env: { PORT: port, NODE_ENV: 'production' }, restart_delay: 3000, max_restarts: 10 };
+const i = config.apps.findIndex((a) => a.name === name);
+if (i >= 0) config.apps[i] = { ...config.apps[i], ...entry }; else config.apps.push(entry);
+fs.writeFileSync(file, 'module.exports = ' + JSON.stringify(config, null, 2) + ';\n');
+JSEOF
+}
+
+current_release_id() {
+  local link="$RELEASES_DIR/$1/current"
+  [ -L "$link" ] && basename "$(readlink "$link")" || true
+}
+
+# Put release <id> live with no gap in service (steps 2–4 above).
+activate_release() {
+  local name="$1" id="$2" port rel app cmd
+  port=$(get_port "$name")
+  rel="$RELEASES_DIR/$name/$id"
+  app="${rel}${ROOT_DIR:+/$ROOT_DIR}"
+  cmd="${START_CMD:-npm start}"
+  [ -d "$app" ] || die "release $id not found"
+  local envfile
+  envfile="$(project_dir "$name")/.env"
+
+  echo "  starting $id on staging port $STAGE_PORT..."
+  start_release_process "$name-next" "$app" "$STAGE_PORT" "$cmd" "$envfile"
+  if ! wait_http "$STAGE_PORT"; then
+    pm2 logs "$name-next" --lines 30 --nostream 2>/dev/null | tail -30 || true
+    pm2 delete "$name-next" >/dev/null 2>&1 || true
+    die "release $id did not answer on port $STAGE_PORT — the live release was left serving"
+  fi
+
+  if [ ! -f "$(vhost_file "$name")" ]; then
+    # First zero-downtime deploy: <name> still listens on the public port
+    # itself. Hand the port to nginx; the gap is the moment between stopping
+    # it and nginx binding, well under a second.
+    echo "  moving port $port behind nginx..."
+    write_service_vhost "$name" "$port" "$STAGE_PORT"
+    pm2 delete "$name" >/dev/null 2>&1 || true
+    reload_nginx
+    echo "  nginx → 127.0.0.1:$STAGE_PORT"
+  else
+    point_nginx_at "$name" "$STAGE_PORT"
+  fi
+
+  echo "  restarting $name from $id on port $APP_PORT..."
+  start_release_process "$name" "$app" "$APP_PORT" "$cmd" "$envfile"
+  if wait_http "$APP_PORT"; then
+    point_nginx_at "$name" "$APP_PORT"
+    sleep 5   # let requests already sent to the staging process finish
+    pm2 delete "$name-next" >/dev/null 2>&1 || true
+  else
+    echo "  WARNING: $name did not come up on $APP_PORT; $name-next keeps serving — inspect: project logs $name"
+  fi
+  sync_ecosystem "$name" "$app" "$APP_PORT" "$cmd"
+  pm2 save >/dev/null 2>&1 || true
+
+  ln -sfn "$id" "$RELEASES_DIR/$name/current.next"
+  mv -Tf "$RELEASES_DIR/$name/current.next" "$RELEASES_DIR/$name/current"
+  echo "  live: $id"
+}
+
+prune_service_releases() {
+  local name="$1" repo live
+  repo=$(project_dir "$name")
+  live=$(current_release_id "$name")
+  ls -1 "$RELEASES_DIR/$name" 2>/dev/null | grep -E '^[0-9]{8}T[0-9]{6}Z-' | sort -r \
+    | tail -n +$((KEEP_RELEASES + 1)) | while read -r old; do
+      [ "$old" = "$live" ] && continue
+      git -C "$repo" worktree remove --force "$RELEASES_DIR/$name/$old" 2>/dev/null \
+        || rm -rf "${RELEASES_DIR:?}/$name/$old"
+    done
+  git -C "$repo" worktree prune 2>/dev/null || true
+}
+
+deploy_release() {
+  local name="$1" repo id rel app sha
+  repo=$(project_dir "$name")
+  echo "=== deploying $name (zero-downtime) ==="
+  echo "  pulling latest..."
+  (cd "$repo" && git pull --ff-only) || die "git pull failed (diverged? uncommitted changes?)"
+  sha=$(git -C "$repo" rev-parse --short=7 HEAD)
+  id="$(date -u +%Y%m%dT%H%M%SZ)-$sha"
+  rel="$RELEASES_DIR/$name/$id"
+  mkdir -p "$RELEASES_DIR/$name"
+  git -C "$repo" worktree add --detach "$rel" HEAD >/dev/null 2>&1 || die "could not create the release worktree"
+  app="${rel}${ROOT_DIR:+/$ROOT_DIR}"
+  [ -d "$app" ] || { git -C "$repo" worktree remove --force "$rel"; die "root directory '$ROOT_DIR' does not exist in $sha"; }
+  link_env "$repo" "$app"
+  echo "  release $id"
+  if ! (install_and_build "$app" "$BUILD_CMD"); then
+    git -C "$repo" worktree remove --force "$rel" 2>/dev/null || rm -rf "$rel"
+    die "build failed — the live release was left serving"
+  fi
+  activate_release "$name" "$id"
+  prune_service_releases "$name"
+  echo "=== deployed $name ==="
+}
+
+cmd_zero_downtime() {
+  # project zero-downtime <name> on|off|status
+  local name="$1" mode="${2:-status}"
+  require_name "$name"
+  load_conf "$name"
+  case "$mode" in
+    status)
+      [ "${RELEASES:-}" = 1 ] && echo "on (app port $APP_PORT, staging port $STAGE_PORT, live $(current_release_id "$name"))" || echo "off"
+      ;;
+    on)
+      command -v nginx >/dev/null 2>&1 || die "zero-downtime deploys need nginx on this machine"
+      command -v curl >/dev/null 2>&1 || die "zero-downtime deploys need curl"
+      [ -d "$(project_dir "$name")/.git" ] || die "$name is not a git-backed service"
+      [ -n "$(get_port "$name")" ] || die "$name has no registered port"
+      if [ "${RELEASES:-}" != 1 ]; then
+        APP_PORT=$(unused_port 20000); register_port "_$name-app" "$APP_PORT"
+        STAGE_PORT=$(unused_port "$((APP_PORT + 1))"); register_port "_$name-stage" "$STAGE_PORT"
+        RELEASES=1
+        save_conf "$name"
+      fi
+      echo "zero-downtime on for $name — app port $APP_PORT, staging port $STAGE_PORT"
+      echo "the next deploy builds a release and moves the service behind nginx"
+      ;;
+    off)
+      [ "${RELEASES:-}" = 1 ] || { echo "already off"; return 0; }
+      local port app live
+      port=$(get_port "$name"); live=$(current_release_id "$name")
+      app="$RELEASES_DIR/$name/$live${ROOT_DIR:+/$ROOT_DIR}"
+      [ -n "$live" ] && [ -d "$app" ] || app=$(app_dir "$name")
+      # Brief gap: nginx must free the port before the app can bind it.
+      rm -f "$(vhost_file "$name")"; reload_nginx
+      start_release_process "$name" "$app" "$port" "${START_CMD:-npm start}" "$(project_dir "$name")/.env"
+      pm2 delete "$name-next" >/dev/null 2>&1 || true
+      sync_ecosystem "$name" "$app" "$port" "${START_CMD:-npm start}"
+      pm2 save >/dev/null 2>&1 || true
+      deregister_port "_$name-app"; deregister_port "_$name-stage"
+      RELEASES=""; APP_PORT=""; STAGE_PORT=""; save_conf "$name"
+      echo "zero-downtime off for $name; it serves port $port directly from $app"
+      ;;
+    *) die "usage: project zero-downtime <name> on|off|status" ;;
+  esac
+}
+
+cmd_releases() {
+  # project releases <name>   id|current|kept, newest first
+  local name="$1" live r
+  require_name "$name"
+  live=$(current_release_id "$name")
+  for r in $(ls -1 "$RELEASES_DIR/$name" 2>/dev/null | grep -E '^[0-9]{8}T[0-9]{6}Z-' | sort -r); do
+    printf '%s|%s\n' "$r" "$([ "$r" = "$live" ] && echo current || echo kept)"
+  done
+}
+
+cmd_rollback() {
+  # project rollback <name> [id]   default: the release before the live one
+  local name="$1" id="$2" live
+  require_name "$name"
+  load_conf "$name"
+  [ "${RELEASES:-}" = 1 ] || die "rollback needs zero-downtime deploys (project zero-downtime $name on)"
+  live=$(current_release_id "$name")
+  if [ -z "$id" ]; then
+    id=$(ls -1 "$RELEASES_DIR/$name" | grep -E '^[0-9]{8}T[0-9]{6}Z-' | sort -r | grep -vx "$live" | head -1)
+    [ -n "$id" ] || die "no earlier release kept"
+  fi
+  printf '%s' "$id" | grep -Eq '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]+$' || die "invalid release id"
+  [ "$id" = "$live" ] && die "$id is already live"
+  echo "=== rolling $name back to $id ==="
+  activate_release "$name" "$id"
+  echo "=== rolled back $name ==="
 }
 
 # ─── build helpers (added by BitPanel) ───────────────────────────────────────
@@ -482,6 +803,10 @@ cmd_deploy() {
   dir=$(project_dir "$name")
   [ -d "$dir" ] || die "project directory $dir not found"
   load_conf "$name"
+  if [ "${RELEASES:-}" = 1 ]; then
+    deploy_release "$name"
+    return
+  fi
   app=$(app_dir "$name")
 
   echo "=== deploying $name ==="
@@ -576,6 +901,13 @@ fs.writeFileSync(file, out);
 console.log('  removed from ecosystem.config.js');
 JSEOF
 
+  load_conf "$name"
+  if [ "${RELEASES:-}" = 1 ]; then
+    pm2 delete "$name-next" >/dev/null 2>&1 || true
+    rm -f "$(vhost_file "$name")"; reload_nginx || true
+    deregister_port "_$name-app"; deregister_port "_$name-stage"
+    echo "  NOTE: releases kept at $RELEASES_DIR/$name"
+  fi
   rm -f "$(conf_file "$name")"
   [ -f "$(deploy_key_path "$name")" ] && echo "  NOTE: deploy key kept at $(deploy_key_path "$name") — remove it from the repo too if the project is gone for good"
   echo "  NOTE: project files at $(project_dir $name) were NOT deleted"
@@ -662,6 +994,9 @@ case "$COMMAND" in
   clone)    cmd_clone "$@" ;;
   deploy)   cmd_deploy "$@" ;;
   deploy-key) cmd_deploy_key "$@" ;;
+  zero-downtime) cmd_zero_downtime "$@" ;;
+  releases) cmd_releases "$@" ;;
+  rollback) cmd_rollback "$@" ;;
   env)      cmd_env "$@" ;;
   remove)   cmd_remove "$@" ;;
   start)    cmd_start "$@" ;;
