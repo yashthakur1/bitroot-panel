@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  assertPassword,
   assertPgName,
+  assertSchemaName,
   connectionString,
   createUser,
   dropUser,
@@ -30,18 +32,26 @@ export async function POST(req: NextRequest) {
     const db = assertPgName(b.db, 'database name');
     const user = assertPgName(b.user, 'user name');
     if (b.access !== 'read' && b.access !== 'write') throw new ValidationError('access must be read or write');
-    const url = await createUser(db, user, b.access);
+    if (b.schemas !== undefined && !Array.isArray(b.schemas)) throw new ValidationError('schemas must be a list');
+    const schemas = (b.schemas as unknown[] | undefined)?.map(assertSchemaName);
+    // A supplied password is for migrations: clients that already hold one keep working.
+    const url = await createUser(db, user, b.access, schemas, b.password === undefined ? undefined : assertPassword(b.password));
     return NextResponse.json({ ok: true, url });
   } catch (e) {
     return pgError(e);
   }
 }
 
-// Rotate a password. Anything using the old one stops connecting.
+// Rotate a password (generated, or supplied for a migration). Anything using
+// the old one stops connecting.
 export async function PATCH(req: NextRequest) {
   try {
     const b = await body(req);
-    const url = await resetPassword(assertPgName(b.db, 'database name'), assertPgName(b.user, 'user name'));
+    const url = await resetPassword(
+      assertPgName(b.db, 'database name'),
+      assertPgName(b.user, 'user name'),
+      b.password === undefined ? undefined : assertPassword(b.password),
+    );
     return NextResponse.json({ ok: true, url });
   } catch (e) {
     return pgError(e);

@@ -69,26 +69,64 @@ export function createDatabaseSql(db: string, ownerPassword: string): string {
   ].join('\n');
 }
 
-/** Grants for an app user, run inside the target database. Covers existing schemas and tables, and tables the owner creates later. */
-export function grantSql(db: string, user: string, access: 'read' | 'write'): string {
+/** A schema name. Looser than assertPgName: "public" is a fine schema to scope a user to. */
+export function assertSchemaName(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-z_][a-z0-9_]{0,62}$/.test(value) || value.startsWith('pg_') || value === 'information_schema') {
+    throw new ValidationError(`invalid schema name: ${String(value)}`);
+  }
+  return value;
+}
+
+/**
+ * Grants for an app user, run inside the target database. Covers existing
+ * tables and the ones the owner creates later (default privileges).
+ *
+ * With no schemas the user gets every schema, including ones added later only
+ * once refreshGrants runs. With schemas it gets exactly those, and default
+ * privileges are scoped IN SCHEMA so a table the owner adds to some other
+ * schema stays invisible. One schema also becomes the user's search_path in
+ * this database, so the app can use unqualified names.
+ */
+export function grantSql(db: string, user: string, access: 'read' | 'write', schemas?: string[]): string {
   const owner = ownerOf(db);
+  const u = ident(user);
   const tablePrivs = access === 'write' ? 'SELECT, INSERT, UPDATE, DELETE' : 'SELECT';
   const seqPrivs = access === 'write' ? 'USAGE, SELECT' : 'SELECT';
+
+  if (schemas && schemas.length > 0) {
+    const lines: string[] = [];
+    for (const name of schemas) {
+      const sc = ident(assertSchemaName(name));
+      lines.push(
+        `GRANT USAGE ON SCHEMA ${sc} TO ${u};`,
+        `GRANT ${tablePrivs} ON ALL TABLES IN SCHEMA ${sc} TO ${u};`,
+        `GRANT ${seqPrivs} ON ALL SEQUENCES IN SCHEMA ${sc} TO ${u};`,
+        `ALTER DEFAULT PRIVILEGES FOR ROLE ${ident(owner)} IN SCHEMA ${sc} GRANT ${tablePrivs} ON TABLES TO ${u};`,
+        `ALTER DEFAULT PRIVILEGES FOR ROLE ${ident(owner)} IN SCHEMA ${sc} GRANT ${seqPrivs} ON SEQUENCES TO ${u};`,
+      );
+    }
+    if (schemas.length === 1) {
+      lines.push(`ALTER ROLE ${u} IN DATABASE ${ident(db)} SET search_path = ${ident(schemas[0])};`);
+    }
+    return lines.join('\n');
+  }
+
   // format(%I) inside the DO block quotes each schema name it finds.
+  const uq = u.replace(/'/g, "''");
   return `DO $grant$
 DECLARE s text;
 BEGIN
   FOR s IN SELECT nspname FROM pg_namespace
            WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema'
   LOOP
-    EXECUTE format('GRANT USAGE ON SCHEMA %I TO ${ident(user).replace(/'/g, "''")}', s);
-    EXECUTE format('GRANT ${tablePrivs} ON ALL TABLES IN SCHEMA %I TO ${ident(user).replace(/'/g, "''")}', s);
-    EXECUTE format('GRANT ${seqPrivs} ON ALL SEQUENCES IN SCHEMA %I TO ${ident(user).replace(/'/g, "''")}', s);
+    EXECUTE format('GRANT USAGE ON SCHEMA %I TO ${uq}', s);
+    EXECUTE format('GRANT ${tablePrivs} ON ALL TABLES IN SCHEMA %I TO ${uq}', s);
+    EXECUTE format('GRANT ${seqPrivs} ON ALL SEQUENCES IN SCHEMA %I TO ${uq}', s);
   END LOOP;
 END
 $grant$;
-ALTER DEFAULT PRIVILEGES FOR ROLE ${ident(owner)} GRANT ${tablePrivs} ON TABLES TO ${ident(user)};
-ALTER DEFAULT PRIVILEGES FOR ROLE ${ident(owner)} GRANT ${seqPrivs} ON SEQUENCES TO ${ident(user)};`;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${ident(owner)} GRANT ${tablePrivs} ON TABLES TO ${u};
+ALTER DEFAULT PRIVILEGES FOR ROLE ${ident(owner)} GRANT ${seqPrivs} ON SEQUENCES TO ${u};`;
 }
 
 export function createUserSql(db: string, user: string, password: string): string {
@@ -168,7 +206,13 @@ export async function sqlJson<T>(db: string, query: string, fallback: T): Promis
 // ─── credentials ─────────────────────────────────────────────────────────────
 
 /** db -> user -> { password, access } */
-export type CredStore = Record<string, Record<string, { password: string; access: Access }>>;
+export interface Cred {
+  password: string;
+  access: Access;
+  /** Unset means every schema. */
+  schemas?: string[];
+}
+export type CredStore = Record<string, Record<string, Cred>>;
 
 export async function readCreds(): Promise<CredStore> {
   const r = await run(`cat ${CREDS} 2>/dev/null || echo "{}"`);
@@ -196,6 +240,8 @@ export interface DbUser {
   name: string;
   access: Access | 'other';
   managed: boolean;
+  /** Schemas a managed user is limited to; absent means all of them. */
+  schemas?: string[];
 }
 
 export interface DbInfo {
@@ -244,6 +290,7 @@ export async function listDatabases(): Promise<DbInfo[]> {
         name,
         access: managed[name]?.access ?? (name === row.owner ? 'owner' : 'other'),
         managed: Boolean(managed[name]),
+        schemas: managed[name]?.schemas,
       }));
       return {
         name: row.name,
@@ -282,25 +329,50 @@ export async function createDatabase(db: string): Promise<string> {
   return connectionString(owner, password, db);
 }
 
-export async function createUser(db: string, user: string, access: 'read' | 'write'): Promise<string> {
+export async function createUser(
+  db: string,
+  user: string,
+  access: 'read' | 'write',
+  schemas?: string[],
+  password: string = newPassword(),
+): Promise<string> {
   assertPgName(db, 'database name');
   assertPgName(user, 'user name');
+  assertPassword(password);
+  const scope = schemas && schemas.length ? [...new Set(schemas.map(assertSchemaName))] : undefined;
   if (!(await databaseExists(db))) throw new ValidationError(`no database "${db}"`);
   if (await roleExists(user)) throw new ValidationError(`role "${user}" already exists`);
+  if (scope) {
+    const have = await sqlJson<string[]>(db, `SELECT coalesce(json_agg(nspname), '[]') FROM pg_namespace;`, []);
+    const missing = scope.filter((x) => !have.includes(x));
+    if (missing.length) throw new ValidationError(`no schema ${missing.join(', ')} in "${db}"`);
+  }
 
-  const password = newPassword();
   await sql('postgres', createUserSql(db, user, password));
   try {
-    await sql(db, grantSql(db, user, access));
+    await sql(db, grantSql(db, user, access, scope));
   } catch (e) {
     // Don't leave a login role with CONNECT but no grants behind.
+    await sql(db, `DROP OWNED BY ${ident(user)};`).catch(() => {});
     await sql('postgres', `REVOKE ALL ON DATABASE ${ident(db)} FROM ${ident(user)}; DROP ROLE IF EXISTS ${ident(user)};`).catch(() => {});
     throw e;
   }
   const store = await readCreds();
-  store[db] = { ...(store[db] ?? {}), [user]: { password, access } };
+  store[db] = { ...(store[db] ?? {}), [user]: { password, access, ...(scope ? { schemas: scope } : {}) } };
   await writeCreds(store);
   return connectionString(user, password, db);
+}
+
+/**
+ * A password supplied by the operator rather than generated — for moving a
+ * database here from somewhere else without touching every client that
+ * already holds the old credentials.
+ */
+export function assertPassword(value: unknown): string {
+  if (typeof value !== 'string' || value.length < 16 || value.length > 200 || /[\0\n\r]/.test(value)) {
+    throw new ValidationError('password must be 16-200 characters on one line');
+  }
+  return value;
 }
 
 /** Re-apply a managed user's grants (after a restore or new schemas). */
@@ -309,20 +381,20 @@ export async function refreshGrants(db: string): Promise<number> {
   let n = 0;
   for (const [user, c] of Object.entries(store[db] ?? {})) {
     if (c.access === 'read' || c.access === 'write') {
-      await sql(db, grantSql(db, user, c.access));
+      await sql(db, grantSql(db, user, c.access, c.schemas));
       n++;
     }
   }
   return n;
 }
 
-export async function resetPassword(db: string, user: string): Promise<string> {
+export async function resetPassword(db: string, user: string, supplied?: string): Promise<string> {
   assertPgName(db, 'database name');
   assertPgName(user, 'user name');
   const store = await readCreds();
   const entry = store[db]?.[user];
   if (!entry) throw new ValidationError(`"${user}" is not a user this panel manages for "${db}"`);
-  const password = newPassword();
+  const password = supplied === undefined ? newPassword() : assertPassword(supplied);
   await sql('postgres', `ALTER ROLE ${ident(user)} PASSWORD ${literal(password)};`);
   store[db][user] = { ...entry, password };
   await writeCreds(store);

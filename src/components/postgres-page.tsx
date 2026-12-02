@@ -43,6 +43,7 @@ interface DbUser {
   name: string;
   access: "owner" | "write" | "read" | "other";
   managed: boolean;
+  schemas?: string[];
 }
 interface Db {
   name: string;
@@ -432,6 +433,8 @@ function DatabaseCard({
 }) {
   const [user, setUser] = useState("");
   const [access, setAccess] = useState<"write" | "read">("write");
+  // "" = every schema; otherwise the one schema the user is limited to.
+  const [schema, setSchema] = useState("");
 
   return (
     <div className="border rounded-lg">
@@ -488,6 +491,11 @@ function DatabaseCard({
               <span className="text-[11px] px-1.5 py-0.5 rounded border text-gray-600 dark:text-gray-400">
                 {u.access}
               </span>
+              {u.schemas?.length ? (
+                <span className="text-[11px] text-gray-500 dark:text-gray-400 font-mono">
+                  {u.schemas.join(", ")} only
+                </span>
+              ) : null}
               {!u.managed && (
                 <span className="text-[11px] text-gray-400">not managed by the panel</span>
               )}
@@ -559,6 +567,21 @@ function DatabaseCard({
             <option value="write">read + write</option>
             <option value="read">read only</option>
           </select>
+          {db.schemas.length > 1 && (
+            <select
+              value={schema}
+              onChange={(e) => setSchema(e.target.value)}
+              title="Limit the user to one schema; it also becomes the user's search_path"
+              className="border rounded-md px-2 py-2 text-sm bg-transparent dark:border-gray-700 font-mono"
+            >
+              <option value="">all schemas</option>
+              {db.schemas.map((sc) => (
+                <option key={sc} value={sc}>
+                  {sc} only
+                </option>
+              ))}
+            </select>
+          )}
           <Button
             variant="outline"
             disabled={!user || busy === `user:${db.name}`}
@@ -566,7 +589,7 @@ function DatabaseCard({
               act(`user:${db.name}`, async () => {
                 const r = await call<{ url: string }>("/api/postgres/users", {
                   method: "POST",
-                  json: { db: db.name, user, access },
+                  json: { db: db.name, user, access, ...(schema ? { schemas: [schema] } : {}) },
                 });
                 onSecret({ label: `Connection string for ${user}`, value: r.url });
                 setUser("");

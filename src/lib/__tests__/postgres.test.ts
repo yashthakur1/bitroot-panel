@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  assertPassword,
   assertPgName,
   backupPath,
   connectionString,
@@ -88,4 +89,23 @@ test('offsite env quotes values for the shell that sources it', () => {
   const env = offsiteEnv({ endpoint: 'https://x', bucket: 'b', prefix: '', region: '', accessKeyId: "k'1", secretAccessKey: 's' });
   assert.match(env, /S3_ACCESS_KEY_ID='k'\\''1'/);
   assert.match(env, /S3_REGION='auto'/);
+});
+
+test('schema-scoped grants touch only the named schemas and set search_path', () => {
+  const sql = grantSql('bitroot_prod', 'org_reader', 'read', ['bitroot_org']);
+  assert.match(sql, /GRANT USAGE ON SCHEMA "bitroot_org" TO "org_reader";/);
+  assert.match(sql, /FOR ROLE "bitroot_prod_owner" IN SCHEMA "bitroot_org" GRANT SELECT ON TABLES TO "org_reader";/);
+  assert.match(sql, /ALTER ROLE "org_reader" IN DATABASE "bitroot_prod" SET search_path = "bitroot_org";/);
+  assert.doesNotMatch(sql, /DO \$grant\$|bitroot_club/);
+  // Default privileges without IN SCHEMA would leak future tables in every schema.
+  for (const line of sql.split('\n').filter((l) => l.startsWith('ALTER DEFAULT'))) assert.match(line, /IN SCHEMA/);
+  const two = grantSql('d', 'u', 'write', ['a', 'b']);
+  assert.doesNotMatch(two, /search_path/);
+  assert.throws(() => grantSql('d', 'u', 'read', ['pg_catalog']));
+  assert.throws(() => grantSql('d', 'u', 'read', ['x; drop']));
+});
+
+test('supplied passwords: long, single-line', () => {
+  assert.equal(assertPassword('a'.repeat(16)), 'a'.repeat(16));
+  for (const bad of ['short', 'a'.repeat(201), `${'a'.repeat(20)}\nx`, 42]) assert.throws(() => assertPassword(bad));
 });
