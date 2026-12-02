@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { runStream } from '@/lib/runner';
+import { run, runStream } from '@/lib/runner';
 import { startUpdate, versionInfo } from '@/lib/version';
 
 // One-click upgrades. Strict allowlist — the target picks a fixed command,
@@ -7,39 +7,7 @@ import { startUpdate, versionInfo } from '@/lib/version';
 const TARGETS: Record<string, { cmd: string; timeoutMs: number }> = {
   pocketbase: { cmd: 'upgrade-pocketbase', timeoutMs: 900_000 },
   termux: { cmd: 'pkg update -y 2>&1 && pkg upgrade -y 2>&1', timeoutMs: 900_000 },
-  // pm2 is the one upgrade that can take every service on the machine down,
-  // including the panel serving this request. `pm2 update` cycles the daemon
-  // and resurrects from the saved dump - but if the dump is stale, or the
-  // cycle half-completes, the daemon comes back with an empty process table
-  // and nothing is running.
-  //
-  // So: save first so the dump is current, then upgrade, then check what came
-  // back and resurrect if it is empty. The recovery is the part that was
-  // missing.
-  pm2: {
-    cmd: [
-      'echo "== saving the current process list =="',
-      'pm2 save 2>&1 || true',
-      'echo "== installing pm2@latest =="',
-      'npm install -g pm2@latest 2>&1',
-      'echo "== cycling the pm2 daemon =="',
-      'pm2 update 2>&1',
-      'sleep 3',
-      // Counted, not string-compared. A stale daemon prints a banner and colour
-      // codes ahead of the JSON, so "is the output exactly []" is never true —
-      // precisely when this check is the thing standing between the operator
-      // and a machine with nothing running on it.
-      'count=$(pm2 jlist 2>/dev/null | node -e \'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const c2=d.replace(/\\x1b\\[[0-9;]*[A-Za-z]/g,"");const m=c2.match(/^\\s*\\[/m);if(!m){console.log(0);return;}try{console.log(JSON.parse(c2.slice(m.index)).length);}catch(e){console.log(0);}});\' 2>/dev/null || echo 0)',
-      'if [ "$count" -eq 0 ]; then',
-      '  echo "== daemon came back empty — restoring from the saved dump =="',
-      '  pm2 resurrect 2>&1',
-      '  sleep 3',
-      'fi',
-      'echo "== result =="',
-      'pm2 list 2>&1',
-    ].join('\n'),
-    timeoutMs: 600_000,
-  },
+  // pm2 is not here on purpose: see the detached branch in POST.
 };
 
 export async function POST(req: NextRequest) {
@@ -62,6 +30,30 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // pm2 used to stream from here, which put the upgrade inside the panel's own
+  // process tree. `pm2 update` stops every app, the panel with it, and the step
+  // meant to bring them back died alongside - on 2026-12-02 that left
+  // bitroot-panels with nothing running. server-scripts/pm2-upgrade runs it
+  // outside the panel (its own systemd unit, or its own session on Termux),
+  // refuses to start when the install cannot succeed, and records a verdict
+  // that GET ?status=pm2 reads back after the panel has restarted.
+  if (target === 'pm2') {
+    const r = await run('pm2-upgrade start 2>&1', 60_000);
+    if (!r.ok) {
+      return NextResponse.json(
+        { error: r.output.trim().replace(/^error: /, '') || 'could not start the pm2 upgrade' },
+        { status: 409 },
+      );
+    }
+    return NextResponse.json({ detached: true, target: 'pm2' }, { status: 202 });
+  }
+
+  // `pkg` only exists on Termux. Elsewhere this would fail at best, and the
+  // page should not offer it at all (the check route reports it unsupported).
+  if (target === 'termux' && !(await isTermux())) {
+    return NextResponse.json({ error: 'Termux packages only apply on Termux hosts' }, { status: 400 });
+  }
+
   const t = TARGETS[target];
   if (!t) {
     return NextResponse.json({ error: 'unknown upgrade target' }, { status: 400 });
@@ -73,4 +65,20 @@ export async function POST(req: NextRequest) {
       'X-Accel-Buffering': 'no',
     },
   });
+}
+
+async function isTermux(): Promise<boolean> {
+  const r = await run('command -v pkg >/dev/null 2>&1 && case "$PREFIX" in *com.termux*) echo yes;; esac');
+  return r.output.trim() === 'yes';
+}
+
+// Progress of a detached upgrade. The log is plain text and the verdict is one
+// of running | ok | failed | idle, written by the script itself so it survives
+// the panel being restarted underneath it.
+export async function GET(req: NextRequest) {
+  if (req.nextUrl.searchParams.get('status') !== 'pm2') {
+    return NextResponse.json({ error: 'unknown status target' }, { status: 400 });
+  }
+  const [status, log] = await Promise.all([run('pm2-upgrade status'), run('pm2-upgrade log | tail -200')]);
+  return NextResponse.json({ status: status.output.trim() || 'idle', log: log.output });
 }

@@ -64,7 +64,7 @@ const UPGRADE_TARGETS: Array<{
     target: "pm2",
     label: "pm2",
     versionKey: "pm2",
-    desc: "npm install -g pm2@latest + in-place daemon update (apps keep running)",
+    desc: "installs pm2@latest, then restarts pm2 — every service blips for a few seconds",
   },
   {
     target: "termux",
@@ -92,7 +92,7 @@ function Upgrades({
   const [logFor, setLogFor] = useState("");
   const [log, setLog] = useState("");
   const [result, setResult] = useState<"ok" | "fail" | "">("");
-  const [checks, setChecks] = useState<Record<string, CheckEntry> | null>(null);
+  const [checks, setChecks] = useState<Record<string, CheckEntry | null> | null>(null);
   const [checking, setChecking] = useState(false);
 
   const check = useCallback(async () => {
@@ -111,6 +111,36 @@ function Upgrades({
     check();
   }, [check]);
 
+  // The pm2 upgrade runs outside the panel and restarts it partway through, so
+  // it is followed by polling its status file rather than a stream that would
+  // be cut. Requests failing while pm2 cycles are expected; keep polling.
+  async function followDetached() {
+    const deadline = Date.now() + 10 * 60_000;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 2000));
+      try {
+        const res = await fetch("/api/upgrades?status=pm2", { cache: "no-store" });
+        if (res.ok) {
+          const d = await res.json();
+          setLog(d.log || "Waiting for the upgrade to start…");
+          if (d.status === "ok" || String(d.status).startsWith("failed")) {
+            setResult(d.status === "ok" ? "ok" : "fail");
+            onDone();
+            check();
+            return;
+          }
+        }
+      } catch {
+        // the panel is restarting with pm2; try again
+      }
+      if (Date.now() > deadline) {
+        setLog((l) => `${l}\n(still running after 10 minutes — check 'pm2-upgrade log' over SSH)`);
+        setResult("fail");
+        return;
+      }
+    }
+  }
+
   async function upgrade(target: string) {
     setRunning(target);
     setLogFor(target);
@@ -124,6 +154,10 @@ function Upgrades({
       });
       if (res.headers.get("content-type")?.includes("json")) {
         const data = await res.json().catch(() => ({}));
+        if (data.detached && target === "pm2") {
+          await followDetached();
+          return;
+        }
         setLog(data.error ?? `HTTP ${res.status}`);
         setResult("fail");
         return;
@@ -178,7 +212,11 @@ function Upgrades({
         </button>
       </div>
       <div className="border rounded-lg divide-y dark:divide-gray-800">
-        {UPGRADE_TARGETS.map((t) => {
+        {UPGRADE_TARGETS.filter(
+          // null = the check says this host cannot do it (Termux packages on
+          // anything but Termux). Shown until the check answers.
+          (t) => !(checks && checks[t.target] === null),
+        ).map((t) => {
           const c = checks?.[t.target];
           return (
             <div key={t.target}>
@@ -617,10 +655,10 @@ export default function ConfigPage({ initialTab }: { initialTab?: string }) {
                 <strong>
                   Upgrading pm2 restarts every service on this machine
                 </strong>
-                , including this panel — the page will drop while it happens.
-                The process list is saved first and restored if the daemon comes
-                back empty, but do it when a few minutes of downtime is
-                acceptable.
+                , including this panel, for a few seconds. It runs outside the
+                panel, saves the process list first, does nothing if the install
+                fails, and restores anything that does not come back. Still, do
+                it when a short blip is acceptable.
               </p>
             </div>
             <Upgrades versions={state.versions ?? {}} onDone={load} />

@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# pm2-upgrade — upgrade pm2 without taking the machine down with it
+#
+# Usage:
+#   pm2-upgrade start    preflight, then launch the upgrade detached; prints "started"
+#   pm2-upgrade status   prints running | ok | failed | idle
+#   pm2-upgrade log      prints the log of the last run
+#
+# Why this exists. The panel's "Upgrade pm2" button used to run
+# `npm install -g pm2@latest; pm2 update` as a child of the panel's own request.
+# `pm2 update` stops every app - the panel included - and the panel's process
+# tree went with it, so the step that was meant to bring everything back never
+# ran. On 2026-12-02 that left bitroot-panels with every service stopped and a
+# daemon stuck mid-shutdown (it refused all restarts until pm2 was restarted
+# through systemd). The 2026-09-05 outage on neev-stag looked the same.
+#
+# So the upgrade now:
+#   - refuses to start unless the install can actually succeed (a failed
+#     `npm install -g` used to be followed by `pm2 update` anyway)
+#   - runs outside the panel: in its own systemd unit where pm2 is a systemd
+#     service (restarting that service cannot kill a process in another unit),
+#     or in its own session elsewhere (Termux)
+#   - cycles pm2 the way the host expects: `systemctl restart pm2-<user>` under
+#     systemd, which resurrects from the dump; `pm2 update` elsewhere
+#   - compares the process count before and after, resurrects if anything is
+#     missing, and records a verdict the panel can read back
+
+set -u
+
+STATE_DIR="$HOME/.config/bitroot-panel"
+LOG="$STATE_DIR/pm2-upgrade.log"
+STATUS="$STATE_DIR/pm2-upgrade.status"
+LOCK="$STATE_DIR/run/pm2-upgrade.lock"
+UNIT="pm2-$(id -un).service"
+
+die() { echo "error: $*" >&2; exit 1; }
+
+pm2_count() {
+  pm2 jlist 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const c=s.replace(/\x1b\[[0-9;]*[A-Za-z]/g,"");const m=c.match(/^\s*\[/m);if(!m){console.log(0);return}try{console.log(JSON.parse(c.slice(m.index)).length)}catch{console.log(0)}})'
+}
+
+# How pm2 is supervised here: "systemd" when a pm2-<user> unit is active and we
+# may drive it with sudo; otherwise "daemon" (Termux, or a hand-started pm2).
+cycle_method() {
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$UNIT" 2>/dev/null \
+     && sudo -n true 2>/dev/null; then
+    echo systemd
+  else
+    echo daemon
+  fi
+}
+
+# The command that installs pm2 globally, or nothing if that cannot work. On
+# Ubuntu the global prefix is /usr and root-owned; on Termux it is writable.
+install_cmd() {
+  local root
+  root=$(npm root -g 2>/dev/null) || return 0
+  if [ -w "$root" ] && [ -w "$(dirname "$root")" ]; then
+    echo "npm install -g pm2@latest"
+  elif sudo -n true 2>/dev/null; then
+    echo "sudo -n npm install -g pm2@latest"
+  fi
+}
+
+cmd_start() {
+  mkdir -p "$STATE_DIR/run"
+  exec 9>"$LOCK"
+  flock -n 9 2>/dev/null || die "a pm2 upgrade is already running"
+  [ "$(cat "$STATUS" 2>/dev/null)" = running ] && ! pgrep -f "pm2-upgrade run" >/dev/null \
+    && echo "failed (previous run was interrupted)" > "$STATUS"
+
+  local install method
+  install=$(install_cmd)
+  [ -n "$install" ] || die "cannot install pm2 globally here (the global npm folder is not writable and sudo needs a password). Run 'sudo npm install -g pm2@latest' over SSH, then 'pm2 update'."
+  method=$(cycle_method)
+  [ "$(pm2_count)" -gt 0 ] || die "pm2 reports no processes right now; refusing to cycle it"
+
+  : > "$LOG"
+  echo running > "$STATUS"
+  if [ "$method" = systemd ]; then
+    # A transient unit of its own: restarting pm2's unit kills everything in
+    # that unit's cgroup, which is where the panel - and anything it spawns -
+    # lives. This process must not be in there.
+    sudo -n systemd-run --quiet --collect --unit "bitpanel-pm2-upgrade-$(date +%s)" \
+      --uid "$(id -u)" --gid "$(id -g)" \
+      --setenv HOME="$HOME" --setenv PATH="$PATH" \
+      "$0" run systemd "$install" \
+      || { echo failed > "$STATUS"; die "could not start the upgrade unit"; }
+  else
+    setsid nohup "$0" run daemon "$install" </dev/null >/dev/null 2>&1 &
+  fi
+  echo started
+}
+
+cmd_run() {
+  local method="$1" install="$2" before after
+  exec >>"$LOG" 2>&1
+  echo "pm2 upgrade started $(date -u +%FT%TZ) (method: $method)"
+  before=$(pm2_count)
+  echo "processes before: $before"
+
+  echo "== saving the process list =="
+  pm2 save || { echo failed > "$STATUS"; echo "pm2 save failed; nothing was changed"; exit 1; }
+
+  echo "== installing (pm2 $(pm2 --version 2>/dev/null)) =="
+  if ! $install; then
+    echo "install failed; pm2 was NOT restarted and every service is still running"
+    echo failed > "$STATUS"
+    exit 1
+  fi
+
+  echo "== cycling pm2 (every service restarts for a few seconds) =="
+  if [ "$method" = systemd ]; then
+    sudo -n systemctl restart "$UNIT"
+  else
+    pm2 update
+  fi
+
+  for _ in $(seq 1 20); do
+    sleep 3
+    after=$(pm2_count)
+    [ "$after" -ge "$before" ] && break
+  done
+  echo "processes after: $after"
+  if [ "$after" -lt "$before" ]; then
+    echo "== $((before - after)) missing — restoring from the saved list =="
+    pm2 resurrect
+    sleep 5
+    after=$(pm2_count)
+    echo "processes after resurrect: $after"
+  fi
+
+  echo "pm2 now $(pm2 --version 2>/dev/null)"
+  if [ "$after" -ge "$before" ]; then
+    pm2 save >/dev/null 2>&1 || true
+    echo ok > "$STATUS"
+    echo "done $(date -u +%FT%TZ)"
+  else
+    echo failed > "$STATUS"
+    echo "!!! only $after of $before processes are running — check 'pm2 ls' over SSH"
+  fi
+}
+
+case "${1:-}" in
+  start)  cmd_start ;;
+  run)    cmd_run "${2:-daemon}" "${3:-npm install -g pm2@latest}" ;;
+  status) cat "$STATUS" 2>/dev/null || echo idle ;;
+  log)    cat "$LOG" 2>/dev/null || true ;;
+  *)      echo "usage: pm2-upgrade start|status|log" >&2; exit 2 ;;
+esac

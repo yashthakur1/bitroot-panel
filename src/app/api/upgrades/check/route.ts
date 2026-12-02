@@ -15,10 +15,20 @@ export async function GET() {
   // minutes ago stays invisible.
   const panel = await versionInfo(true).catch(() => null);
 
+  // Termux packages are only offered on Termux. Counting `apt list` on Ubuntu
+  // used to badge "N pending" next to a button that runs `pkg`, which is not
+  // installed there.
+  const termuxHost = await run(
+    'command -v pkg >/dev/null 2>&1 && case "$PREFIX" in *com.termux*) echo yes;; esac',
+  );
+  const isTermux = termuxHost.output.trim() === 'yes';
+
   const [pbCurrent, pmCurrent, aptList] = await Promise.all([
     run('cat "$HOME/apps/pocketbase/VERSION" 2>/dev/null || true'),
     run('pm2 --version 2>/dev/null || true'),
-    run('apt list --upgradable 2>/dev/null | grep -c "upgradable from" || true', 60_000),
+    isTermux
+      ? run('apt list --upgradable 2>/dev/null | grep -c "upgradable from" || true', 60_000)
+      : Promise.resolve({ ok: true, output: '0' }),
   ]);
 
   let pbLatest = '';
@@ -59,10 +69,12 @@ export async function GET() {
       updateAvailable:
         !!pmLatest && !!pmCurrent.output.trim() && normalize(pmCurrent.output) !== normalize(pmLatest),
     },
-    termux: {
-      current: pendingPackages ? `${pendingPackages} pending` : 'up to date',
-      latest: '',
-      updateAvailable: pendingPackages > 0,
-    },
+    termux: isTermux
+      ? {
+          current: pendingPackages ? `${pendingPackages} pending` : 'up to date',
+          latest: '',
+          updateAvailable: pendingPackages > 0,
+        }
+      : null,
   });
 }
