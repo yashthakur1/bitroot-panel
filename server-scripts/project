@@ -225,6 +225,18 @@ link_env() {
 
 # ─── build helpers (added by BitPanel) ───────────────────────────────────────
 
+# `npm ci` when the repo has a lockfile: it installs exactly what is locked and
+# never writes to package-lock.json. `npm install` can rewrite the lockfile,
+# leaving the checkout dirty, and the next deploy's `git pull --ff-only` then
+# refuses to run.
+npm_install_cmd() {
+  if [ -f "$1/package-lock.json" ] || [ -f "$1/npm-shrinkwrap.json" ]; then
+    echo "npm ci"
+  else
+    echo "npm install"
+  fi
+}
+
 # Install dependencies, and build when the project defines a build script.
 # A project with a build needs devDependencies, so an --omit=dev install would
 # break it — that is why this branches instead of always installing prod-only.
@@ -246,14 +258,14 @@ install_and_build() {
     # No "| tail" here: a pipeline reports the exit status of its LAST command,
     # so piping to tail hid npm failures from `set -e` and a broken build would
     # sail through to a restart.
-    (cd "$dir" && env -u NODE_ENV npm install --include=dev --no-audit --no-fund) \
+    (cd "$dir" && env -u NODE_ENV $(npm_install_cmd "$dir") --include=dev --no-audit --no-fund) \
       || die "dependency install failed — the running app was left untouched"
     echo "  building: $build_cmd"
     (cd "$dir" && NODE_OPTIONS=--max-old-space-size=2048 sh -c "$build_cmd") \
       || die "build failed — the running app was left untouched"
   else
     echo "  installing dependencies..."
-    (cd "$dir" && npm install --omit=dev --no-audit --no-fund) \
+    (cd "$dir" && $(npm_install_cmd "$dir") --omit=dev --no-audit --no-fund) \
       || die "dependency install failed — the running app was left untouched"
   fi
 }
@@ -439,14 +451,18 @@ JSEOF
   echo "  name:  $name"
   echo "  dir:   $dir"
   echo "  port:  $port"
-  echo "  url:   https://${name}.${DOMAIN_SUFFIX}"
+  if [ "$tunnelflag" = "--no-tunnel" ]; then
+    echo "  url:   private — publish a hostname for it from Routes"
+  else
+    echo "  url:   https://${name}.${DOMAIN_SUFFIX}"
+  fi
   echo ""
   echo "=== checklist ==="
   echo "  [ ] add GET /health endpoint → { status: 'ok', uptime: process.uptime() }"
   echo "  [ ] set env vars: project env $name KEY=VALUE"
   echo "  [ ] add GitHub Actions caller: see the deployment notes in your team docs"
   echo ""
-  echo "live at https://${name}.${DOMAIN_SUFFIX}"
+  [ "$tunnelflag" = "--no-tunnel" ] || echo "live at https://${name}.${DOMAIN_SUFFIX}"
 }
 
 cmd_deploy() {
