@@ -28,6 +28,38 @@ export function assertRepo(url: unknown): string {
   return url;
 }
 
+/** A folder inside the repo, for monorepos. '' means the repo root. */
+export function assertRootDir(dir: unknown): string {
+  if (dir === undefined || dir === null || dir === '') return '';
+  if (typeof dir !== 'string') throw new ValidationError('invalid root directory');
+  const d = dir.trim().replace(/^\.\/+/, '').replace(/\/+$/, '');
+  if (
+    d.length > 120 ||
+    d.startsWith('/') ||
+    d.split('/').some((part) => part === '..' || part === '') ||
+    !/^[A-Za-z0-9._/-]+$/.test(d)
+  ) {
+    throw new ValidationError('root directory must be a folder inside the repo, like apps/web');
+  }
+  return d;
+}
+
+/**
+ * A build or start command. These are run by `sh -c` / pm2 on the server, so
+ * they are as powerful as the repo's own package.json scripts, and only people
+ * who can deploy code at all can set them. The checks keep them to one
+ * printable line that survives the trip through the settings file.
+ */
+export function assertCommand(cmd: unknown, what: string): string {
+  if (cmd === undefined || cmd === null || cmd === '') return '';
+  if (typeof cmd !== 'string') throw new ValidationError(`invalid ${what}`);
+  const c = cmd.trim();
+  if (c.length > 300 || /[\x00-\x1f\x7f]/.test(c)) {
+    throw new ValidationError(`${what} must be a single line of at most 300 characters`);
+  }
+  return c;
+}
+
 export function assertEnvKey(key: unknown): string {
   if (typeof key !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key)) {
     throw new ValidationError(`invalid env key: ${String(key)}`);

@@ -6,6 +6,8 @@ import {
   assertPort,
   assertRepo,
   shq,
+  assertRootDir,
+  assertCommand,
   ValidationError,
 } from "@/lib/validate";
 import { assertBranch, assertRepoFullName, getGithubToken } from "@/lib/github";
@@ -334,8 +336,19 @@ export async function POST(req: NextRequest) {
     // BITPANEL_STEPS=1 turns on the [[STEP:…]] markers the client parses into a
     // step rail (docs/streaming-progress.md). Without it `project clone` prints
     // ordinary output, so running it by hand stays readable.
+    // Build settings for repos that are not a plain `npm run build && npm start`
+    // at the root: a monorepo's app folder, custom build/start commands, and a
+    // per-project deploy key for private repos outside a connected account.
+    const rootDir = assertRootDir(body.rootDir);
+    const buildCmd = assertCommand(body.buildCmd, "build command");
+    const startCmd = assertCommand(body.startCmd, "start command");
+    const deployKey = body.deployKey === true;
+    const settings =
+      `ROOT_DIR=${shq(rootDir)} BUILD_CMD=${shq(buildCmd)} START_CMD=${shq(startCmd)} ` +
+      `DEPLOY_KEY=${deployKey ? "1" : "''"}`;
+
     const cmd =
-      `BITPANEL_STEPS=1 GIT_TERMINAL_PROMPT=0 project clone ${name} ${shq(repoUrl)} ${port} ${shq(branch)}` +
+      `${settings} BITPANEL_STEPS=1 GIT_TERMINAL_PROMPT=0 project clone ${name} ${shq(repoUrl)} ${port} ${shq(branch)}` +
       (internal ? " --no-tunnel" : "");
     // Stream the server's output live so the UI can render a step timeline.
     return new Response(runStream(cmd, 600_000), {

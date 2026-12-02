@@ -278,6 +278,16 @@ export default function NewProjectForm({
   });
 
   // Submit lifecycle
+  // Build settings, for repos that are not `npm run build && npm start` at the
+  // root. Empty fields keep the defaults.
+  const [rootDir, setRootDir] = useState("");
+  const [buildCmd, setBuildCmd] = useState("");
+  const [startCmd, setStartCmd] = useState("");
+  const [useDeployKey, setUseDeployKey] = useState(false);
+  const [deployKey, setDeployKey] = useState("");
+  const [deployKeyBusy, setDeployKeyBusy] = useState(false);
+  const [deployKeyError, setDeployKeyError] = useState("");
+  const [copied, setCopied] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -438,6 +448,33 @@ export default function NewProjectForm({
     }
   }, []);
 
+  // The key pair is made on the server under the project's name; only the
+  // public half comes back, to be added to the repo as a read-only deploy key.
+const sshRepo = /^(git@|ssh:\/\/)/.test(urlRepo.trim());
+
+  async function createDeployKey() {
+    setDeployKeyError("");
+    if (!/^[a-zA-Z0-9_-]{1,40}$/.test(name)) {
+      setDeployKeyError("Enter the project name first — the key is made for it.");
+      return;
+    }
+    setDeployKeyBusy(true);
+    try {
+      const res = await fetch("/api/deploy-keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setDeployKey(data.publicKey);
+    } catch (err) {
+      setDeployKeyError((err as Error).message);
+    } finally {
+      setDeployKeyBusy(false);
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const errs = validate();
@@ -466,6 +503,10 @@ export default function NewProjectForm({
           branch: source === "github" ? branch : undefined,
           port: portNum,
           environment,
+          rootDir: rootDir.trim() || undefined,
+          buildCmd: buildCmd.trim() || undefined,
+          startCmd: startCmd.trim() || undefined,
+          deployKey: source === "url" && useDeployKey ? true : undefined,
         }),
       });
 
@@ -935,6 +976,109 @@ export default function NewProjectForm({
               </button>
             </div>
           </div>
+
+          <details className="group rounded-xl border px-4 py-3 open:pb-4">
+            <summary className="cursor-pointer select-none text-sm font-medium list-none flex items-center gap-2">
+              <span className="transition-transform group-open:rotate-90">›</span>
+              Build settings
+              <span className="text-xs font-normal text-gray-500 dark:text-gray-400">
+                monorepo folder, custom commands{source === "url" ? ", deploy key" : ""}
+              </span>
+            </summary>
+            <div className="mt-3 flex flex-col gap-3">
+              <div className="flex flex-col">
+                <Label htmlFor="rootdir">Root directory</Label>
+                <Input
+                  id="rootdir"
+                  placeholder="(repo root)  e.g. apps/web"
+                  value={rootDir}
+                  onChange={(e) => setRootDir(e.target.value)}
+                />
+                <span className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  Where the app&apos;s package.json is. Install, build and start run there; its .env is the one you edit in the panel.
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="flex flex-col">
+                  <Label htmlFor="buildcmd">Build command</Label>
+                  <Input
+                    id="buildcmd"
+                    placeholder="npm run build"
+                    value={buildCmd}
+                    onChange={(e) => setBuildCmd(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                </div>
+                <div className="flex flex-col">
+                  <Label htmlFor="startcmd">Start command</Label>
+                  <Input
+                    id="startcmd"
+                    placeholder="npm start"
+                    value={startCmd}
+                    onChange={(e) => setStartCmd(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                </div>
+              </div>
+              <span className="text-xs text-gray-500 dark:text-gray-400 -mt-1">
+                The app gets its port as <code>PORT</code>. Both commands are saved and reused on every deploy.
+              </span>
+
+              {source === "url" && (
+                <div className="flex flex-col gap-2 border-t pt-3">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={useDeployKey}
+                      onChange={(e) => setUseDeployKey(e.target.checked)}
+                    />
+                    Use a deploy key (private repo, ssh URL)
+                  </label>
+                  {useDeployKey && (
+                    <div className="flex flex-col gap-2 text-xs text-gray-600 dark:text-gray-400">
+                      {!sshRepo && (
+                        <span className="text-amber-600 dark:text-amber-400">
+                          Use the ssh URL, like git@github.com:owner/repo.git
+                        </span>
+                      )}
+                      {deployKey ? (
+                        <>
+                          <span>
+                            Add this as a deploy key on the repo with write access <b>off</b> (GitHub: Settings → Deploy keys), then create the project.
+                          </span>
+                          <div className="flex items-start gap-2">
+                            <code className="flex-1 break-all rounded-lg bg-gray-100 dark:bg-gray-900 p-2 font-mono text-[11px]">
+                              {deployKey}
+                            </code>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(deployKey).then(() => {
+                                  setCopied(true);
+                                  setTimeout(() => setCopied(false), 1500);
+                                });
+                              }}
+                            >
+                              {copied ? <Check size={14} /> : "Copy"}
+                            </Button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <Button type="button" variant="outline" disabled={deployKeyBusy} onClick={createDeployKey}>
+                            {deployKeyBusy ? <Loader2 size={14} className="animate-spin" /> : "Create deploy key"}
+                          </Button>
+                          <span>One key per project; the private half never leaves this server.</span>
+                        </div>
+                      )}
+                      {deployKeyError && <FieldError msg={deployKeyError} />}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </details>
         </fieldset>
 
         <div className="mt-5 flex items-center gap-3">
