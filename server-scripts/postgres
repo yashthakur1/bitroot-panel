@@ -104,6 +104,20 @@ cmd_install() {
 			"postgresql-$PG_MAJOR" "postgresql-client-$PG_MAJOR" \
 			|| { fail 2 "apt could not install postgresql-$PG_MAJOR"; exit 1; }
 	fi
+	if ! is_termux && [ -d /etc/systemd ] && command -v loginctl >/dev/null 2>&1; then
+		# systemd-logind deletes a regular user's shared memory when that user's
+		# last login session ends (RemoveIPC=yes by default). PostgreSQL runs as
+		# the panel's own user, so closing the last ssh session would pull its
+		# shared memory out from under it and every new connection would fail
+		# with "could not open shared memory segment". The PostgreSQL docs say
+		# to turn RemoveIPC off for exactly this case.
+		if [ "$(cat /etc/systemd/logind.conf.d/bitpanel-postgres.conf 2>/dev/null)" != "$(printf '[Login]\nRemoveIPC=no')" ]; then
+			sudo install -d /etc/systemd/logind.conf.d
+			printf '[Login]\nRemoveIPC=no\n' | sudo tee /etc/systemd/logind.conf.d/bitpanel-postgres.conf >/dev/null
+			sudo systemctl restart systemd-logind || true
+			echo "set RemoveIPC=no for systemd-logind"
+		fi
+	fi
 	need_bin
 	"$PGBIN/postgres" --version
 	ok 2
@@ -154,7 +168,19 @@ cmd_init() {
 	else
 		# Superuser named after this OS user, reachable only over the socket with
 		# peer auth. Apps get their own roles with passwords.
-		"$PGBIN/initdb" -D "$DATA" -U "$(whoami)" --encoding=UTF8 --locale=C \
+		# Default locale: Unicode-aware but stable. Plain C treats every non-ASCII
+		# character as a non-letter, which silently changes full-text search
+		# and case-insensitive (citext) matching for any text that is not
+		# English. PostgreSQL 17+ has a built-in C.UTF-8 that does not change
+		# under an OS upgrade the way glibc collations can. A database that
+		# needs a particular language's sort order sets its own locale when it
+		# is created.
+		local loc=(--locale=C)
+		if [ "$PG_MAJOR" -ge 17 ]; then
+			loc=(--locale-provider=builtin --builtin-locale=C.UTF-8)
+			locale -a 2>/dev/null | grep -qix 'c.utf-\{0,1\}8' && loc+=(--locale=C.UTF-8) || loc+=(--locale=C)
+		fi
+		"$PGBIN/initdb" -D "$DATA" -U "$(whoami)" --encoding=UTF8 "${loc[@]}" \
 			--auth-local=peer --auth-host=scram-sha-256 --data-checksums \
 			|| { fail 1 "initdb failed"; exit 1; }
 	fi
@@ -230,6 +256,9 @@ cmd_status() {
 	echo "schedule=$(pm2 describe postgres-backup >/dev/null 2>&1 && pm2 jlist 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const m=d.match(/^\s*\[/m);const a=JSON.parse(d.slice(m.index));const p=a.find(x=>x.name==="postgres-backup");process.stdout.write(p&&p.pm2_env&&p.pm2_env.cron_restart||"")}catch{}})' || true)"
 	echo "offsite=$([ -s "$OFFSITE_ENV" ] && echo yes || echo no)"
 	echo "keep=$KEEP"
+	# UTF-8 locales a database can be created with (libc). Empty where the
+	# platform lists none, e.g. Termux.
+	echo "locales=$(locale -a 2>/dev/null | grep -iE '\.utf-?8$' | grep -viE '^c\.' | sort | tr '\n' ',' | sed 's/,$//')"
 }
 
 # ─── sql ─────────────────────────────────────────────────────────────────────

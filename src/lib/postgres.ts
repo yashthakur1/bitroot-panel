@@ -17,7 +17,12 @@ import { shq, ValidationError } from './validate';
 export const PG_PORT = Number(process.env.BITPANEL_PG_PORT ?? 5432);
 const CREDS = '"$HOME/apps/postgres/credentials.json"';
 
-export type Access = 'owner' | 'write' | 'read';
+// read / write: the panel grants table privileges across the user's schemas.
+// custom: login, CONNECT and (for one schema) search_path only. Privileges
+// come from the app's own migrations or a restored dump, for apps whose
+// grants are finer than a whole schema.
+export type Access = 'owner' | 'write' | 'read' | 'custom';
+export type UserAccess = Exclude<Access, 'owner'>;
 
 const RESERVED = new Set(['postgres', 'template0', 'template1', 'public', 'root', 'admin']);
 
@@ -57,17 +62,40 @@ export function connectionString(user: string, password: string, db: string, hos
 // ─── SQL builders (pure, tested) ──────────────────────────────────────────────
 
 /** Runs against the "postgres" database. CREATE DATABASE cannot run in a transaction, so each statement stands alone. */
-export function createDatabaseSql(db: string, ownerPassword: string): string {
+/** A libc locale name such as en_US.utf8. Checked against what the machine has before use. */
+export function assertLocale(value: unknown): string {
+  if (typeof value !== 'string' || !/^[A-Za-z]{1,8}(_[A-Za-z]{2,4})?\.[Uu][Tt][Ff]-?8$/.test(value)) {
+    throw new ValidationError(`invalid locale: ${String(value)} (expected something like en_US.utf8)`);
+  }
+  return value;
+}
+
+/**
+ * Runs against the "postgres" database. CREATE DATABASE cannot run in a
+ * transaction, so each statement stands alone.
+ *
+ * Without a locale the database inherits the cluster default. With one it is
+ * built from template0 using that libc locale. That matters when moving a
+ * database here: full-text search, text ordering and citext comparisons all
+ * depend on it, so it has to match where the data came from.
+ */
+export function createDatabaseSql(db: string, ownerPassword: string, locale?: string): string {
   const owner = ownerOf(db);
+  const create = locale
+    ? `CREATE DATABASE ${ident(db)} OWNER ${ident(owner)} TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE ${literal(assertLocale(locale))};`
+    : `CREATE DATABASE ${ident(db)} OWNER ${ident(owner)};`;
   return [
     `CREATE ROLE ${ident(owner)} LOGIN PASSWORD ${literal(ownerPassword)};`,
-    `CREATE DATABASE ${ident(db)} OWNER ${ident(owner)};`,
+    create,
     // Postgres lets every role connect to every database by default. Here a
     // database is only reachable by roles it was explicitly given.
     `REVOKE ALL ON DATABASE ${ident(db)} FROM PUBLIC;`,
     `GRANT CONNECT, TEMPORARY ON DATABASE ${ident(db)} TO ${ident(owner)};`,
   ].join('\n');
 }
+
+/** Run inside a new database. */
+export const PUBLIC_SCHEMA_SQL = 'REVOKE ALL ON SCHEMA public FROM PUBLIC;';
 
 /** A schema name. Looser than assertPgName: "public" is a fine schema to scope a user to. */
 export function assertSchemaName(value: unknown): string {
@@ -87,9 +115,15 @@ export function assertSchemaName(value: unknown): string {
  * schema stays invisible. One schema also becomes the user's search_path in
  * this database, so the app can use unqualified names.
  */
-export function grantSql(db: string, user: string, access: 'read' | 'write', schemas?: string[]): string {
+export function grantSql(db: string, user: string, access: UserAccess, schemas?: string[]): string {
   const owner = ownerOf(db);
   const u = ident(user);
+  if (access === 'custom') {
+    for (const name of schemas ?? []) assertSchemaName(name);
+    return schemas?.length === 1
+      ? `ALTER ROLE ${u} IN DATABASE ${ident(db)} SET search_path = ${ident(schemas[0])};`
+      : '';
+  }
   const tablePrivs = access === 'write' ? 'SELECT, INSERT, UPDATE, DELETE' : 'SELECT';
   const seqPrivs = access === 'write' ? 'USAGE, SELECT' : 'SELECT';
 
@@ -151,6 +185,8 @@ export interface EngineStatus {
   schedule: string;
   offsite: boolean;
   keep: number;
+  /** UTF-8 libc locales a database can be created with. */
+  locales: string[];
 }
 
 export function parseStatus(output: string): EngineStatus {
@@ -174,6 +210,7 @@ export function parseStatus(output: string): EngineStatus {
     schedule: kv.schedule ?? '',
     offsite: kv.offsite === 'yes',
     keep: Number(kv.keep) || 14,
+    locales: (kv.locales ?? '').split(',').filter(Boolean),
   };
 }
 
@@ -315,14 +352,25 @@ export async function databaseExists(db: string): Promise<boolean> {
 }
 
 /** Create a database with its owner role. Returns the owner's connection string. */
-export async function createDatabase(db: string): Promise<string> {
+export async function createDatabase(db: string, locale?: string): Promise<string> {
   assertPgName(db, 'database name');
+  if (locale !== undefined) {
+    assertLocale(locale);
+    const { locales } = await engineStatus();
+    if (!locales.some((l) => l.toLowerCase() === locale.toLowerCase())) {
+      throw new ValidationError(`locale ${locale} is not installed here (have: ${locales.join(', ') || 'none'})`);
+    }
+  }
   const owner = ownerOf(db);
   if (await databaseExists(db)) throw new ValidationError(`database "${db}" already exists`);
   if (await roleExists(owner)) throw new ValidationError(`role "${owner}" already exists`);
 
   const password = newPassword();
-  await sql('postgres', createDatabaseSql(db, password));
+  await sql('postgres', createDatabaseSql(db, password, locale));
+  // Inside the new database: the public schema is usable by every role by
+  // default. Panel users are granted the schemas they need explicitly, so
+  // nobody else needs it.
+  await sql(db, PUBLIC_SCHEMA_SQL);
   const store = await readCreds();
   store[db] = { ...(store[db] ?? {}), [owner]: { password, access: 'owner' } };
   await writeCreds(store);
@@ -332,7 +380,7 @@ export async function createDatabase(db: string): Promise<string> {
 export async function createUser(
   db: string,
   user: string,
-  access: 'read' | 'write',
+  access: UserAccess,
   schemas?: string[],
   password: string = newPassword(),
 ): Promise<string> {
@@ -350,7 +398,8 @@ export async function createUser(
 
   await sql('postgres', createUserSql(db, user, password));
   try {
-    await sql(db, grantSql(db, user, access, scope));
+    const grants = grantSql(db, user, access, scope);
+    if (grants) await sql(db, grants);
   } catch (e) {
     // Don't leave a login role with CONNECT but no grants behind.
     await sql(db, `DROP OWNED BY ${ident(user)};`).catch(() => {});
@@ -467,10 +516,10 @@ function assertPgNameLoose(v: string) {
   if (!/^[a-z][a-z0-9_]{0,62}$/.test(v)) throw new ValidationError('invalid database name');
 }
 
-/** Restore a backup into a brand-new database (never over an existing one). */
-export async function restoreAsNew(sourceDb: string, file: string, target: string): Promise<string> {
+/** Restore a backup into a brand-new database (never over an existing one), optionally with the source's locale. */
+export async function restoreAsNew(sourceDb: string, file: string, target: string, locale?: string): Promise<string> {
   const rel = backupPath(sourceDb, file);
-  const url = await createDatabase(target);
+  const url = await createDatabase(target, locale);
   const r = await run(
     `postgres restore "$HOME/"${shq(rel)} ${shq(target)} ${shq(ownerOf(target))}`,
     60 * 60_000,

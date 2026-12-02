@@ -38,10 +38,11 @@ interface Status {
   schedule: string;
   offsite: boolean;
   keep: number;
+  locales: string[];
 }
 interface DbUser {
   name: string;
-  access: "owner" | "write" | "read" | "other";
+  access: "owner" | "write" | "read" | "custom" | "other";
   managed: boolean;
   schemas?: string[];
 }
@@ -77,6 +78,34 @@ export function humanBytes(n: number): string {
   const u = ["B", "KB", "MB", "GB", "TB"];
   const i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
   return `${(n / 1024 ** i).toFixed(i ? 1 : 0)} ${u[i]}`;
+}
+
+/** "" = the cluster default (C.UTF-8). Lists only locales installed on this machine. */
+function LocaleSelect({
+  locales,
+  value,
+  onChange,
+}: {
+  locales: string[];
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  if (!locales.length) return null;
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      title="Locale decides text sort order, full-text search and case-insensitive matching. When moving a database here, pick the one it had."
+      className="border rounded-md px-2 py-2 text-sm bg-transparent dark:border-gray-700 font-mono"
+    >
+      <option value="">default locale (C.UTF-8)</option>
+      {locales.map((l) => (
+        <option key={l} value={l}>
+          {l}
+        </option>
+      ))}
+    </select>
+  );
 }
 
 async function call<T = Record<string, unknown>>(
@@ -352,6 +381,7 @@ function Databases({
   onSecret: (s: { label: string; value: string }) => void;
 }) {
   const [name, setName] = useState("");
+  const [locale, setLocale] = useState("");
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
 
@@ -381,13 +411,14 @@ function Databases({
             className="font-mono max-w-xs"
           />
         </div>
+        <LocaleSelect locales={state.status.locales} value={locale} onChange={setLocale} />
         <Button
           disabled={!name || busy === "create"}
           onClick={() =>
             act("create", async () => {
               const r = await call<{ url: string }>("/api/postgres/databases", {
                 method: "POST",
-                json: { name },
+                json: { name, ...(locale ? { locale } : {}) },
               });
               onSecret({ label: `Owner connection string for ${name}`, value: r.url });
               setName("");
@@ -432,7 +463,7 @@ function DatabaseCard({
   onSecret: (s: { label: string; value: string }) => void;
 }) {
   const [user, setUser] = useState("");
-  const [access, setAccess] = useState<"write" | "read">("write");
+  const [access, setAccess] = useState<"write" | "read" | "custom">("write");
   // "" = every schema; otherwise the one schema the user is limited to.
   const [schema, setSchema] = useState("");
 
@@ -561,11 +592,12 @@ function DatabaseCard({
           />
           <select
             value={access}
-            onChange={(e) => setAccess(e.target.value as "write" | "read")}
+            onChange={(e) => setAccess(e.target.value as "write" | "read" | "custom")}
             className="border rounded-md px-2 py-2 text-sm bg-transparent dark:border-gray-700"
           >
             <option value="write">read + write</option>
             <option value="read">read only</option>
+            <option value="custom">custom — grants from your migrations</option>
           </select>
           {db.schemas.length > 1 && (
             <select
@@ -615,6 +647,7 @@ function Backups({
 }) {
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
+  const [restoreLocale, setRestoreLocale] = useState("");
   const [off, setOff] = useState({
     endpoint: "",
     bucket: "",
@@ -660,6 +693,18 @@ function Backups({
       </div>
       {err && <p className="text-sm text-red-600 dark:text-red-400">{err}</p>}
 
+      {state.status.locales.length > 0 && (
+        <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400 flex-wrap">
+          Restore with locale
+          <LocaleSelect
+            locales={state.status.locales}
+            value={restoreLocale}
+            onChange={setRestoreLocale}
+          />
+          <span className="text-xs">— match the database the dump came from.</span>
+        </div>
+      )}
+
       <div className="border rounded-lg divide-y dark:divide-gray-800 text-sm">
         {state.backups.length === 0 && <div className="px-4 py-3 text-gray-500">No backups yet.</div>}
         {state.backups.map((b) => (
@@ -682,7 +727,13 @@ function Backups({
                 act(b.file, async () => {
                   const r = await call<{ url: string }>("/api/postgres/backups", {
                     method: "POST",
-                    json: { action: "restore", db: b.db, file: b.file, target },
+                    json: {
+                      action: "restore",
+                      db: b.db,
+                      file: b.file,
+                      target,
+                      ...(restoreLocale ? { locale: restoreLocale } : {}),
+                    },
                   });
                   onSecret({ label: `Restored into ${target}. Owner connection string`, value: r.url });
                 });

@@ -732,8 +732,13 @@ export async function deleteDnsFor(hostname: string): Promise<number> {
 
 export function realEffects(tunnelId: string): RouteEffects {
   return {
-    readConfig: async () =>
-      (await run(`cat "${CONFIG}" 2>/dev/null || true`)).output,
+    // run() trims its output, which drops the file's final newline; a rollback
+    // writes this text back verbatim, so restore it or every rollback leaves
+    // the config subtly different from the file it is meant to put back.
+    readConfig: async () => {
+      const text = (await run(`cat "${CONFIG}" 2>/dev/null || true`)).output;
+      return text && !text.endsWith("\n") ? `${text}\n` : text;
+    },
 
     // Written through a temp file and renamed. A partial write to the config of
     // a running tunnel is worse than no write at all.

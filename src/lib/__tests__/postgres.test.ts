@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  assertLocale,
   assertPassword,
   assertPgName,
   backupPath,
@@ -108,4 +109,23 @@ test('schema-scoped grants touch only the named schemas and set search_path', ()
 test('supplied passwords: long, single-line', () => {
   assert.equal(assertPassword('a'.repeat(16)), 'a'.repeat(16));
   for (const bad of ['short', 'a'.repeat(201), `${'a'.repeat(20)}\nx`, 42]) assert.throws(() => assertPassword(bad));
+});
+
+test('a locale builds the database from template0 with that libc locale', () => {
+  const sql = createDatabaseSql('bitroot_prod', 'pw', 'en_US.utf8');
+  assert.match(sql, /CREATE DATABASE "bitroot_prod" OWNER "bitroot_prod_owner" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'en_US.utf8';/);
+  assert.doesNotMatch(createDatabaseSql('x1', 'pw'), /TEMPLATE|LOCALE/);
+  for (const bad of ["en_US.utf8'; drop", 'C', 'en_US', '../x.utf8']) assert.throws(() => createDatabaseSql('x1', 'pw', bad), bad);
+  assert.equal(assertLocale('C.UTF-8'), 'C.UTF-8');
+});
+
+test('status lists installed locales', () => {
+  assert.deepEqual(parseStatus('locales=en_US.utf8,en_IN.utf8').locales, ['en_US.utf8', 'en_IN.utf8']);
+  assert.deepEqual(parseStatus('locales=').locales, []);
+});
+
+test('custom access grants nothing but the search_path', () => {
+  assert.equal(grantSql('bitroot_prod', 'org_reader', 'custom', ['bitroot_org']), 'ALTER ROLE "org_reader" IN DATABASE "bitroot_prod" SET search_path = "bitroot_org";');
+  assert.equal(grantSql('d', 'u', 'custom'), '');
+  assert.throws(() => grantSql('d', 'u', 'custom', ['pg_catalog']));
 });

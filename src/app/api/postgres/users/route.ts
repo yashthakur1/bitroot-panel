@@ -31,7 +31,9 @@ export async function POST(req: NextRequest) {
     const b = await body(req);
     const db = assertPgName(b.db, 'database name');
     const user = assertPgName(b.user, 'user name');
-    if (b.access !== 'read' && b.access !== 'write') throw new ValidationError('access must be read or write');
+    if (b.access !== 'read' && b.access !== 'write' && b.access !== 'custom') {
+      throw new ValidationError('access must be read, write or custom');
+    }
     if (b.schemas !== undefined && !Array.isArray(b.schemas)) throw new ValidationError('schemas must be a list');
     const schemas = (b.schemas as unknown[] | undefined)?.map(assertSchemaName);
     // A supplied password is for migrations: clients that already hold one keep working.

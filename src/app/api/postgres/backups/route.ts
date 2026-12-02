@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { run } from '@/lib/runner';
 import { shq } from '@/lib/validate';
-import { assertPgName, listBackups, refreshGrants, restoreAsNew } from '@/lib/postgres';
+import { assertLocale, assertPgName, listBackups, refreshGrants, restoreAsNew } from '@/lib/postgres';
 import { body, pgError } from '@/lib/postgres-http';
 
 export async function GET() {
@@ -29,7 +29,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'db and file are required' }, { status: 400 });
       }
       const target = assertPgName(b.target, 'target database name');
-      const url = await restoreAsNew(b.db, b.file, target);
+      const locale = b.locale ? assertLocale(b.locale) : undefined;
+      const url = await restoreAsNew(b.db, b.file, target, locale);
       await refreshGrants(target);
       return NextResponse.json({ ok: true, target, url });
     }

@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createDatabase, dropDatabase, assertPgName } from '@/lib/postgres';
+import { createDatabase, dropDatabase, assertLocale, assertPgName } from '@/lib/postgres';
 import { recordResidue } from '@/lib/residue';
 import { body, pgError } from '@/lib/postgres-http';
 
 export async function POST(req: NextRequest) {
   try {
-    const name = assertPgName((await body(req)).name, 'database name');
+    const b = await body(req);
+    const name = assertPgName(b.name, 'database name');
+    const locale = b.locale ? assertLocale(b.locale) : undefined;
     // The owner's connection string is returned once here; the panel can show it
     // again later from its 0600 credentials file.
-    const url = await createDatabase(name);
+    const url = await createDatabase(name, locale);
     return NextResponse.json({ ok: true, name, url });
   } catch (e) {
     return pgError(e);
