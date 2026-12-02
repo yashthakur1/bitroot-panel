@@ -11,6 +11,7 @@ import { ExternalLink, RefreshCw } from 'lucide-react';
 import { humanUptime, StatusBadge, type Project } from './project-list';
 import { Shimmer, StatCardsSkeleton } from './skeletons';
 import RemoveDialog, { type RemoveOptions } from './remove-dialog';
+import { isPanelStack, type Deploy } from '@/lib/deploys';
 
 type Tab = 'overview' | 'logs' | 'environment' | 'releases';
 
@@ -50,6 +51,34 @@ export default function ProjectDetail({
 
   // Deploy streams; every other action still answers with JSON.
   const deployStream = useStepStream();
+
+  // A deploy keeps running on the server when this page goes away; coming
+  // back to the page mid-deploy attaches to its log rather than showing nothing.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const res = await fetch(`/api/projects/${name}/deploys`).catch(() => null);
+      if (!res?.ok || cancelled) return;
+      const { deploys } = (await res.json()) as { deploys: Deploy[] };
+      const live = deploys[0]?.state === 'running' ? deploys[0] : null;
+      if (!live || cancelled) return;
+      setBusyAction('deploy');
+      try {
+        await deployStream.start(`/api/projects/${name}/deploys?follow=${encodeURIComponent(live.id)}`);
+      } catch {
+        // page left; the deploy carries on regardless
+      } finally {
+        if (!cancelled) {
+          setBusyAction('');
+          load();
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name]);
 
   async function deploy() {
     setBusyAction('deploy');
@@ -166,17 +195,20 @@ export default function ProjectDetail({
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Disabled on 2026-09-05: a deploy from this page stopped pm2, which
-              took the panel, PocketBase, Garage, nginx and the tunnel's origin
-              down together and left the public URL serving 502. The API refuses
-              the action too — a disabled button is not a control on its own.
-              The feature is being redesigned. */}
+          {/* Deploys run detached on the server (project deploy-bg); this
+              button starts one and the page follows its log. See the action
+              route for why: on 2026-09-05 an in-request deploy stopped pm2. */}
           <Button
             className="bg-black text-white hover:bg-black/90 dark:bg-white dark:text-black dark:hover:bg-gray-200"
-            disabled
-            title="Deploy is turned off while it is redesigned — it stopped pm2 and took every service on this machine down. Deploy over SSH with: project deploy <name>"
+            disabled={!!busyAction || isPanelStack(name)}
+            onClick={deploy}
+            title={
+              isPanelStack(name)
+                ? 'Part of the panel itself — update it with npx bitpanel update'
+                : 'Pull the latest commit on this branch, install, build and restart. Runs on the server, so closing this page does not stop it.'
+            }
           >
-            Deploy
+            {busyAction === 'deploy' ? 'Deploying…' : 'Deploy'}
           </Button>
           <Button variant="outline" disabled={!!busyAction} onClick={() => runAction('restart')}>
             {busyAction === 'restart' ? 'Restarting…' : 'Restart'}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # project — OnePlus cloud server project manager
 # Usage: project <command> [args]
-# Commands: add, clone, deploy, deploy-key, zero-downtime, releases, rollback, start, stop, restart, status, logs, url, env, remove
+# Commands: add, clone, deploy, deploy-bg, deploy-follow, deploys, deploy-key, zero-downtime, releases, rollback, start, stop, restart, status, logs, url, env, remove
 
 set -e
 
@@ -786,10 +786,26 @@ JSEOF
   [ "$tunnelflag" = "--no-tunnel" ] || echo "live at https://${name}.${DOMAIN_SUFFIX}"
 }
 
+# Serialises deploys of one service across every way in - the web UI, the push
+# webhook and SSH. Two deploys of the same checkout at once interleave git, npm
+# and pm2, and the service ends up in whatever state the slower one wrote. The
+# lock is an open descriptor, so it survives the `exec` into static-site and is
+# released by the kernel however the deploy ends.
+take_deploy_lock() {
+  command -v flock >/dev/null 2>&1 || return 0
+  # A web deploy's starter takes the lock itself and hands the descriptor down
+  # (see cmd_deploy_bg); reopening the file here would conflict with our own.
+  [ "${BITPANEL_DEPLOY_LOCKED:-}" = "$1" ] && return 0
+  mkdir -p "$RUN_DIR"
+  exec 9>"$RUN_DIR/deploy-$1.lock"
+  flock -n 9 || die "a deploy of $1 is already running"
+}
+
 cmd_deploy() {
   # project deploy <name>
   local name="$1"
   require_name "$name"
+  take_deploy_lock "$name"
 
   # Static sites are built, not run: ~/apps/static/<name> holds the checkout and
   # its .staticrc, and there is no pm2 process to restart. Without this the
@@ -915,6 +931,114 @@ JSEOF
   echo "removed: $name"
 }
 
+# ─── background deploys (web UI) ──────────────────────────────────────────────
+#
+# On 2026-09-05 a deploy started from the panel stopped pm2 and took every
+# service on the machine down with it. The deploy ran as a child of the panel's
+# own request, so whatever happened to the panel - a restart, a dropped
+# connection, a timeout - happened to the deploy too, and the deploy could act
+# on the process manager the panel itself depends on.
+#
+# A web deploy now runs in its own session, detached from the panel, writing to
+# a log the panel only reads. It refuses the panel's own stack, takes the same
+# per-service lock as every other deploy, and checks afterwards that pm2 still
+# has its processes. If the list was emptied it restores it from the last
+# `pm2 save` and fails the deploy loudly instead of leaving the machine dark.
+DEPLOYS_DIR="$HOME/.config/bitroot-panel/deploys"
+KEEP_DEPLOY_LOGS=10
+
+is_panel_stack() {
+  case "$1" in
+    bitroot-panel|bitroot-panel-*|deploy-webhook|cloudflared|nginx|postgres|postgres-*|pm2-*|garage|pocketbase) return 0 ;;
+  esac
+  return 1
+}
+
+valid_deploy_id() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[0-9]{8}T[0-9]{6}Z$ ]]
+}
+
+pm2_count() {
+  pm2 jlist 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).length)}catch{console.log(0)}})'
+}
+
+cmd_deploy_bg() {
+  # project deploy-bg <name>   start a detached deploy; prints its id
+  local name="$1" id log
+  require_name "$name"
+  is_panel_stack "$name" && die "$name is part of the panel itself; update it with \`npx bitpanel update\`, not a deploy"
+  [ -d "$(project_dir "$name")" ] || [ -f "$HOME/apps/static/$name/.staticrc" ] || die "no service called $name"
+  # Take the lock here, before answering, and pass the open descriptor to the
+  # runner: checking and letting the runner lock later leaves a window in which
+  # a second click starts a second deploy.
+  take_deploy_lock "$name"
+  (umask 077; mkdir -p "$DEPLOYS_DIR")
+  id="$name@$(date -u +%Y%m%dT%H%M%SZ)"
+  log="$DEPLOYS_DIR/$id.log"
+  : > "$log"
+  BITPANEL_DEPLOY_LOCKED="$name" setsid nohup "$0" deploy-run "$id" </dev/null >/dev/null 2>&1 &
+  echo "$!" > "$DEPLOYS_DIR/$id.pid"
+  exec 9>&- 2>/dev/null || true
+  # Keep the newest logs per service; they are read by a page.
+  ls -1t "$DEPLOYS_DIR/$name@"*.log 2>/dev/null | tail -n +$((KEEP_DEPLOY_LOGS + 1)) | while read -r old; do
+    rm -f "$old" "${old%.log}.exit" "${old%.log}.pid"
+  done
+  echo "$id"
+}
+
+cmd_deploy_run() {
+  # internal: the detached half of deploy-bg
+  local id="$1" name before after code=0
+  valid_deploy_id "$id" || die "bad deploy id"
+  name="${id%@*}"
+  exec >>"$DEPLOYS_DIR/$id.log" 2>&1
+  echo "deploy $id started $(date -u +%H:%M:%SZ) on $(hostname)"
+  before=$(pm2_count)
+  "$0" deploy "$name" || code=$?
+  after=$(pm2_count)
+  if [ "${before:-0}" -gt 0 ] && [ "${after:-0}" -eq 0 ]; then
+    echo ""
+    echo "!!! pm2 had $before processes before this deploy and none after it."
+    echo "!!! Restoring the saved process list with pm2 resurrect."
+    pm2 resurrect || echo "!!! pm2 resurrect failed - restore the services by hand"
+    [ "$code" -eq 0 ] && code=70
+  fi
+  echo "deploy $id finished $(date -u +%H:%M:%SZ), exit $code"
+  echo "$code" > "$DEPLOYS_DIR/$id.exit"
+}
+
+deploy_state() {
+  # running | <exit code> | lost (the runner died without recording an exit)
+  local id="$1" pid
+  if [ -f "$DEPLOYS_DIR/$id.exit" ]; then cat "$DEPLOYS_DIR/$id.exit"; return; fi
+  pid=$(cat "$DEPLOYS_DIR/$id.pid" 2>/dev/null || true)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo running; else echo lost; fi
+}
+
+cmd_deploy_follow() {
+  # project deploy-follow <id>   stream a deploy's log until it ends; exits with its code
+  local id="$1" log state tp
+  valid_deploy_id "$id" || die "bad deploy id"
+  log="$DEPLOYS_DIR/$id.log"
+  [ -f "$log" ] || die "no such deploy"
+  tail -c +1 -f "$log" & tp=$!
+  while [ "$(deploy_state "$id")" = running ]; do sleep 1; done
+  sleep 1; kill "$tp" 2>/dev/null || true; wait "$tp" 2>/dev/null || true
+  state=$(deploy_state "$id")
+  [ "$state" = lost ] && { echo "the deploy runner stopped without recording a result"; exit 1; }
+  exit "$state"
+}
+
+cmd_deploys() {
+  # project deploys <name>   recent web deploys: id|state, newest first
+  local name="$1" f id
+  require_name "$name"
+  ls -1t "$DEPLOYS_DIR/$name@"*.log 2>/dev/null | while read -r f; do
+    id=$(basename "$f" .log)
+    echo "$id|$(deploy_state "$id")"
+  done
+}
+
 cmd_deploy_key() {
   # project deploy-key <name>   prints the public key, creating the pair once
   local name="$1"
@@ -994,6 +1118,10 @@ case "$COMMAND" in
   clone)    cmd_clone "$@" ;;
   deploy)   cmd_deploy "$@" ;;
   deploy-key) cmd_deploy_key "$@" ;;
+  deploy-bg) cmd_deploy_bg "$@" ;;
+  deploy-run) cmd_deploy_run "$@" ;;
+  deploy-follow) cmd_deploy_follow "$@" ;;
+  deploys)  cmd_deploys "$@" ;;
   zero-downtime) cmd_zero_downtime "$@" ;;
   releases) cmd_releases "$@" ;;
   rollback) cmd_rollback "$@" ;;

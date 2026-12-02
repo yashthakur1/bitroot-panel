@@ -1,31 +1,38 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { run, runStream } from '@/lib/runner';
+import { startedDeployId } from '@/lib/deploys';
 import { assertName, ValidationError } from '@/lib/validate';
 import { recordResidue } from '@/lib/residue';
 import { deleteRecordsForHosts } from '@/lib/cloudflare';
 import { hostsForPort, portForService } from '@/lib/routes';
 
 /**
- * Deploy is disabled.
+ * Deploy runs detached from the panel.
  *
- * On 2026-09-05 a deploy from the service page stopped pm2 outright — the
- * daemon log ends "PM2 successfully stopped" — which took down the panel,
- * PocketBase, Garage, nginx and the tunnel's origin on neev-stag together. The
- * public URL served 502 until the process list was resurrected by hand.
+ * On 2026-09-05 a deploy started here stopped pm2 outright — the daemon log
+ * ends "PM2 successfully stopped" — which took down the panel, PocketBase,
+ * Garage, nginx and the tunnel's origin on neev-stag together. The deploy was
+ * a child of this request, so it shared the panel's fate and could act on the
+ * process manager the panel itself runs under.
  *
- * The refusal lives here rather than only on the button, because a disabled
- * button still leaves the endpoint callable by anything that knows the URL.
- * The feature is being redesigned; this is the stop, not the fix.
+ * Now `project deploy-bg` starts the deploy in its own session and returns at
+ * once; this route only streams the log it writes (`project deploy-follow`).
+ * The script refuses the panel's own stack, takes the same per-service lock as
+ * SSH and webhook deploys, and afterwards checks pm2 still has its processes,
+ * restoring the saved list and failing loudly if it does not.
  */
-const DEPLOY_DISABLED =
-  'Deploy is turned off while it is redesigned. It stopped pm2 on 2026-09-05, ' +
-  'taking every service on the machine down with it. Use `project deploy <name>` ' +
-  'over SSH if you need to deploy before it returns.';
+function textError(message: string, status: number) {
+  // The client reads deploy responses as a log stream; end with an exit marker
+  // so an error shows as a failed step instead of a dropped connection.
+  return new Response(`${message}\n[[EXIT:1]]`, {
+    status,
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });
+}
 
 const ACTIONS: Record<string, number> = {
-  // Still listed so a deploy request reaches the refusal below and is told why,
-  // rather than bouncing off "unknown action" and looking like a broken build.
-  deploy: 600_000,
+  // Only the start: the deploy itself runs detached and is followed separately.
+  deploy: 30_000,
   start: 60_000,
   stop: 60_000,
   restart: 60_000,
@@ -45,14 +52,22 @@ export async function POST(
       return NextResponse.json({ error: 'unknown action' }, { status: 400 });
     }
 
-    // Refused before anything runs. Deploy used to stream `project deploy`
-    // here; see DEPLOY_DISABLED above for why it no longer does.
-    //
-    // The remaining actions stay buffered on purpose: start/stop/restart finish
-    // in seconds, and `remove` does bookkeeping AFTER the command — DNS records
-    // and residue — which a stream would have to interleave for no benefit.
+    // Deploy streams the detached deploy's log. The remaining actions stay
+    // buffered on purpose: start/stop/restart finish in seconds, and `remove`
+    // does bookkeeping AFTER the command — DNS records and residue — which a
+    // stream would have to interleave for no benefit.
     if (action === 'deploy') {
-      return NextResponse.json({ error: DEPLOY_DISABLED }, { status: 503 });
+      const started = await run(`project deploy-bg ${name}`, timeout);
+      const id = started.ok ? startedDeployId(started.output) : null;
+      if (!id) return textError(started.output || 'could not start the deploy', 409);
+      return new Response(runStream(`project deploy-follow '${id}'`, 1_800_000), {
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          'X-Accel-Buffering': 'no',
+          'X-Deploy-Id': id,
+        },
+      });
     }
 
 
