@@ -183,43 +183,72 @@ export function dnsConfigured(): boolean {
 const CACHE_PHASE = 'http_request_cache_settings';
 const RULE_DESCRIPTION = 'BitPanel storage: cache published bucket objects at the edge';
 
+export interface CacheRule {
+  description?: string;
+  expression: string;
+  action: string;
+  action_parameters?: unknown;
+  enabled?: boolean;
+}
+
+/**
+ * The zone's cache rules with the panel's own rule replaced (or removed when
+ * `ours` is null). A zone has one cache-settings entrypoint, and a PUT replaces
+ * it wholesale - writing only the panel's rule used to delete every rule
+ * anyone else had made on the zone.
+ */
+export function mergeCacheRules(existing: CacheRule[], ours: CacheRule | null): CacheRule[] {
+  const others = existing
+    .filter((r) => r.description !== RULE_DESCRIPTION)
+    .map(({ description, expression, action, action_parameters, enabled }) => ({
+      description,
+      expression,
+      action,
+      action_parameters,
+      enabled,
+    }));
+  return ours ? [...others, ours] : others;
+}
+
+async function currentCacheRules(): Promise<CacheRule[]> {
+  try {
+    const set = await cf(`/rulesets/phases/${CACHE_PHASE}/entrypoint`);
+    return Array.isArray(set?.rules) ? set.rules : [];
+  } catch (e) {
+    // No entrypoint yet is the normal empty state; anything else must stop
+    // the write, or a failed read would turn into "replace with nothing".
+    if (/could not find entrypoint/i.test((e as Error).message)) return [];
+    throw e;
+  }
+}
+
 export async function syncStorageCacheRule(hosts: string[]): Promise<string> {
   if (!dnsConfigured()) return 'Cloudflare not configured';
 
-  // No published bucket means no rule: an empty host set is not a valid
-  // expression, and leaving a stale one would match nothing anyway.
-  if (hosts.length === 0) {
-    try {
-      await cf(`/rulesets/phases/${CACHE_PHASE}/entrypoint`, {
-        method: 'PUT',
-        body: JSON.stringify({ rules: [] }),
-      });
-      return 'cleared the edge cache rule (no published buckets)';
-    } catch (e) {
-      return `could not clear the cache rule: ${(e as Error).message}`;
-    }
-  }
+  // An empty host set is not a valid expression, so no published bucket means
+  // no rule of ours - other rules on the zone stay as they are.
+  const ours: CacheRule | null = hosts.length
+    ? {
+        action: 'set_cache_settings',
+        description: RULE_DESCRIPTION,
+        expression: `(http.host in {${hosts.map((h) => JSON.stringify(h)).join(' ')}})`,
+        action_parameters: {
+          cache: true,
+          edge_ttl: { mode: 'respect_origin' },
+          browser_ttl: { mode: 'respect_origin' },
+        },
+      }
+    : null;
 
-  const expression = `(http.host in {${hosts.map((h) => JSON.stringify(h)).join(' ')}})`;
   try {
+    const rules = mergeCacheRules(await currentCacheRules(), ours);
     await cf(`/rulesets/phases/${CACHE_PHASE}/entrypoint`, {
       method: 'PUT',
-      body: JSON.stringify({
-        rules: [
-          {
-            action: 'set_cache_settings',
-            description: RULE_DESCRIPTION,
-            expression,
-            action_parameters: {
-              cache: true,
-              edge_ttl: { mode: 'respect_origin' },
-              browser_ttl: { mode: 'respect_origin' },
-            },
-          },
-        ],
-      }),
+      body: JSON.stringify({ rules }),
     });
-    return `edge cache rule now covers ${hosts.length} host${hosts.length === 1 ? '' : 's'}`;
+    return ours
+      ? `edge cache rule now covers ${hosts.length} host${hosts.length === 1 ? '' : 's'}`
+      : 'removed the edge cache rule (no published buckets)';
   } catch (e) {
     return `could not update the cache rule: ${(e as Error).message}`;
   }
