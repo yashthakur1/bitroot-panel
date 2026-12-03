@@ -4,12 +4,15 @@
 // so the branch started the child and then fell through into the guard anyway.
 // The help text was checked both times; the command never was.
 //
-// These tests read the launcher rather than running install/uninstall, because
-// running them on a Linux machine would install or delete software.
+// install then broke the same way: a helper was renamed, one caller was missed,
+// and every test still passed because none of them ran it. So the tests at the
+// bottom do run it, with curl and bash replaced by stand-ins that only record
+// what they were asked to do. Nothing is downloaded, installed or deleted.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const CLI = join(process.cwd(), 'cli', 'index.js');
@@ -40,7 +43,7 @@ test('every command named in --help has a branch that handles it', () => {
 test('a branch that spawns cannot fall through to the guard below it', () => {
   // Each spawn must be the last thing its branch does, or the code after it
   // runs while the child is still starting.
-  const guard = SRC.indexOf("if (cmd !== 'install')");
+  const guard = SRC.indexOf("if (cmd !== 'install'");
   const uninstall = SRC.indexOf("if (cmd === 'uninstall')");
   assert.ok(uninstall > -1 && uninstall < guard, 'uninstall must dispatch before the guard');
   assert.ok(
@@ -66,4 +69,80 @@ test('the fetched script is pinned to this version', () => {
     out.includes(`/v${version}/`) || out.includes('/main/'),
     `url should be pinned to v${version}, or fall back to main: ${out.trim()}`,
   );
+});
+
+function sandbox(opts: { installed?: string; tagMissing?: boolean; bashExit?: number } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'bitpanel-cli-'));
+  const bin = join(dir, 'bin');
+  const app = join(dir, 'app');
+  const log = join(dir, 'bash.log');
+  mkdirSync(bin);
+  const stub = (name: string, body: string) => {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(bin, name), 0o755);
+  };
+  stub('curl', opts.tagMissing ? 'case "$*" in *--head*) exit 22;; esac; exit 0' : 'exit 0');
+  stub('bash', `printf '%s\\n' "$*" >> '${log}'; exit ${opts.bashExit ?? 0}`);
+  stub('git', 'exit 128');
+  writeFileSync(log, '');
+  if (opts.installed) {
+    mkdirSync(join(app, '.git'), { recursive: true });
+    writeFileSync(join(app, '.bitpanel-version'), `ref=v${opts.installed}\n`);
+  }
+  // Lets the Linux path run on a developer's Mac as well as in CI.
+  const preload = join(dir, 'linux.cjs');
+  writeFileSync(
+    preload,
+    "require('os').platform = () => process.env.FAKE_PLATFORM; require('module').syncBuiltinESMExports();",
+  );
+  return (cmd: string, os = 'linux') => {
+    const r = spawnSync(process.execPath, ['-r', preload, CLI, cmd], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, BITPANEL_DIR: app, FAKE_PLATFORM: os },
+    });
+    return { out: r.stdout + r.stderr, code: r.status, ran: readFileSync(log, 'utf8') };
+  };
+}
+
+const VERSION = run('--version').out.trim();
+
+test('install runs the installer pinned to this version', () => {
+  const r = sandbox()('install');
+  assert.equal(r.code, 0, r.out);
+  assert.ok(r.ran.includes(`/v${VERSION}/install.sh`), r.out);
+  assert.ok(r.ran.includes(`BITPANEL_VERSION=${VERSION}`));
+  assert.ok(r.ran.includes('pipefail'), 'a failed download must not look like success');
+});
+
+test('uninstall runs the uninstaller', () => {
+  assert.ok(sandbox()('uninstall').ran.includes(`/v${VERSION}/uninstall.sh`));
+});
+
+test('a failing installer fails the command', () => {
+  assert.equal(sandbox({ bashExit: 7 })('install').code, 7);
+});
+
+test('update moves an older install to this version', () => {
+  const r = sandbox({ installed: '0.0.1' })('update');
+  assert.equal(r.code, 0, r.out);
+  assert.ok(r.ran.includes(`BITPANEL_VERSION=${VERSION}`));
+});
+
+for (const [why, opts, os] of [
+  ['BitPanel is not installed', {}, 'linux'],
+  ['the install is newer', { installed: '99.10.0' }, 'linux'],
+  ['the release tag is missing', { installed: '0.0.1', tagMissing: true }, 'linux'],
+  ['this is Termux', { installed: '0.0.1' }, 'android'],
+] as const) {
+  test(`update changes nothing when ${why}`, () => {
+    const r = sandbox(opts)('update', os);
+    assert.equal(r.code, 1, r.out);
+    assert.equal(r.ran, '');
+  });
+}
+
+test('update does nothing when already on this version', () => {
+  const r = sandbox({ installed: VERSION })('update');
+  assert.equal(r.code, 0);
+  assert.equal(r.ran, '');
 });

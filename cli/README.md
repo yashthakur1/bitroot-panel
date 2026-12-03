@@ -37,6 +37,8 @@ npx bitpanel url | xargs curl -fsSL | less
 | | |
 |---|---|
 | `bitpanel install` | download and run the installer |
+| `bitpanel update` | move an existing install to this package's version |
+| `bitpanel uninstall` | remove BitPanel; `--purge` removes your data too |
 | `bitpanel url` | print the installer URL without running it |
 | `bitpanel docs` | print the documentation link |
 | `bitpanel --version` | print the version |

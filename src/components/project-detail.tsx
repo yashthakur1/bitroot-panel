@@ -204,7 +204,7 @@ export default function ProjectDetail({
             onClick={deploy}
             title={
               isPanelStack(name)
-                ? 'Part of the panel itself — update it with npx bitpanel update'
+                ? 'Part of the panel itself — update it with npx bitpanel@latest update'
                 : 'Pull the latest commit on this branch, install, build and restart. Runs on the server, so closing this page does not stop it.'
             }
           >

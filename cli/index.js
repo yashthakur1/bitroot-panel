@@ -8,7 +8,9 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { platform } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir, platform } from 'node:os';
+import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { version } = require('./package.json');
@@ -42,6 +44,27 @@ function scriptUrl(name) {
   return { url: u.main, pinned: false };
 }
 
+// git first: it is what is checked out now. The file is what the installer last
+// wrote, and covers a shallow checkout that lost its tag.
+function installedVersion(dir) {
+  const git = spawnSync('git', ['-C', dir, 'describe', '--tags', '--exact-match'], { encoding: 'utf8' });
+  let ref = git.status === 0 ? git.stdout : '';
+  if (!ref) {
+    try {
+      ref = /^ref=(.*)$/m.exec(readFileSync(join(dir, '.bitpanel-version'), 'utf8'))?.[1] ?? '';
+    } catch {}
+  }
+  return /^v?(\d+\.\d+\.\d+)/.exec(ref.trim())?.[1] ?? null;
+}
+
+// Per field: as strings, 0.9.0 sorts above 0.10.0.
+function newerThan(a, b) {
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+}
+
 const cmd = process.argv[2] ?? 'install';
 
 if (cmd === '--version' || cmd === '-v') {
@@ -53,6 +76,7 @@ if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
   console.log(`bitpanel ${version} — installer for BitPanel
 
   bitpanel install     download and run the installer (Debian/Ubuntu)
+  bitpanel update      move an existing install to this package's version
   bitpanel uninstall   remove BitPanel; add --purge to remove your data too
   bitpanel url         print the installer URL without running it
   bitpanel docs        print the documentation link
@@ -92,13 +116,13 @@ if (cmd === 'uninstall') {
   const { url } = scriptUrl('uninstall.sh');
   const args = process.argv.slice(3).filter((a) => /^--?[a-z]+$/.test(a));
   console.log(`Fetching ${url}\n`);
-  const child = spawn('bash', ['-c', `curl -fsSL ${url} | bash -s -- ${args.join(' ')}`], {
+  const child = spawn('bash', ['-c', `set -o pipefail; curl -fsSL ${url} | bash -s -- ${args.join(' ')}`], {
     stdio: 'inherit',
   });
   child.on('exit', (code) => process.exit(code ?? 1));
 } else {
 
-if (cmd !== 'install') {
+if (cmd !== 'install' && cmd !== 'update') {
   console.error(`unknown command: ${cmd}\nTry: bitpanel --help`);
   process.exit(1);
 }
@@ -108,6 +132,11 @@ if (cmd !== 'install') {
 // and none of those exist there. Saying "run it on the machine that will host
 // the panel" to someone already sitting on that machine is the wrong answer.
 if (platform() === 'android') {
+  if (cmd === 'update') {
+    console.error(`This updater is for Debian and Ubuntu. On Termux, update from the panel's
+upgrades page instead.`);
+    process.exit(1);
+  }
   console.error(`This installer is for Debian and Ubuntu, and Android has no apt or systemd.
 
 BitPanel does run here — it was built on a phone — but the steps differ enough
@@ -134,7 +163,35 @@ if (spawnSync('curl', ['--version'], { stdio: 'ignore' }).status !== 0) {
   process.exit(1);
 }
 
-const { url, pinned } = installerUrl();
+// An update is the installer run again: it keeps .env and moves the checkout to
+// this version's tag. The checks are what make it an update - it must not
+// install onto a bare machine, and must not go backwards, which an old copy in
+// npx's cache would otherwise do without saying so.
+if (cmd === 'update') {
+  const dir = process.env.BITPANEL_DIR || join(homedir(), 'apps', 'bitroot-panel');
+  if (!existsSync(join(dir, '.git'))) {
+    console.error(`No BitPanel found in ${dir}. To install it: npx bitpanel@latest install`);
+    process.exit(1);
+  }
+  const have = installedVersion(dir);
+  if (have && newerThan(have, version)) {
+    console.error(`BitPanel ${have} is installed, which is newer than this package (${version}).
+Nothing was changed. Try: npx bitpanel@latest update`);
+    process.exit(1);
+  }
+  if (have === version) {
+    console.log(`BitPanel ${have} is already installed. If you expected a newer one, run:
+  npx bitpanel@latest update`);
+    process.exit(0);
+  }
+  console.log(`Updating BitPanel ${have ?? '(unknown version)'} -> ${version}`);
+}
+
+const { url, pinned } = scriptUrl('install.sh');
+if (!pinned && cmd === 'update') {
+  console.error(`Could not find release v${version} on GitHub. Nothing was changed.`);
+  process.exit(1);
+}
 if (!pinned) {
   console.warn(`note: no v${version} tag published yet — installing from main instead\n`);
 }
@@ -145,7 +202,7 @@ console.log(`Fetching ${url}\n`);
 // The version travels with the request, so the installer can check out the tag
 // that matches this package. Without it the script pins itself and then clones
 // whatever main is, which makes the version on the package a decoration.
-const child = spawn('bash', ['-c', `curl -fsSL ${url} | BITPANEL_VERSION=${version} bash`], {
+const child = spawn('bash', ['-c', `set -o pipefail; curl -fsSL ${url} | BITPANEL_VERSION=${version} bash`], {
   stdio: 'inherit',
 });
 child.on('exit', (code) => process.exit(code ?? 1));

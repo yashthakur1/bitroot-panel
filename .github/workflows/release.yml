@@ -59,6 +59,13 @@ jobs:
           fi
           echo "publishing $pkg from tag $GITHUB_REF_NAME"
 
+      # `install` shipped broken for months because nothing here ever ran it.
+      # These tests run the commands with curl and bash replaced by stand-ins.
+      - name: Run the launcher's commands
+        run: |
+          npm ci --no-audit --no-fund
+          node --import tsx --test src/lib/__tests__/cli.test.ts
+
       # Catches a broken bin path or a missing file before it reaches the
       # registry, where a bad version can only be deprecated, never replaced.
       - name: Inspect the tarball

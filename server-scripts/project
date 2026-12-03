@@ -968,7 +968,7 @@ cmd_deploy_bg() {
   # project deploy-bg <name>   start a detached deploy; prints its id
   local name="$1" id log
   require_name "$name"
-  is_panel_stack "$name" && die "$name is part of the panel itself; update it with \`npx bitpanel update\`, not a deploy"
+  is_panel_stack "$name" && die "$name is part of the panel itself; update it with \`npx bitpanel@latest update\`, not a deploy"
   [ -d "$(project_dir "$name")" ] || [ -f "$HOME/apps/static/$name/.staticrc" ] || die "no service called $name"
   # Take the lock here, before answering, and pass the open descriptor to the
   # runner: checking and letting the runner lock later leaves a window in which
