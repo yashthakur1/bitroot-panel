@@ -15,7 +15,9 @@ import {
   Copy,
   Lock,
   CornerDownRight,
+  ExternalLink,
 } from "lucide-react";
+import Link from "next/link";
 
 type DnsStatus = "valid" | "invalid" | "unknown";
 
@@ -41,7 +43,10 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 // The per-site "Domains" panel: Vercel's "Add Domains" dialog, a status list
 // with the exact DNS record each entry still needs, and a Refresh that
 // re-checks and (once DNS is right) turns HTTPS on for it.
-export default function DomainManager({ site }: { site: string }) {
+// `tunnelUrls` are the site's public hostnames on the Cloudflare Tunnel. They are
+// set up under Routes, not here, but they are this site's domains all the same:
+// leaving them out made a live site say "No custom domains yet".
+export default function DomainManager({ site, tunnelUrls = [] }: { site: string; tunnelUrls?: string[] }) {
   const [domains, setDomains] = useState<DomainStatus[] | null>(null);
   const [publicIp, setPublicIp] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -184,9 +189,41 @@ export default function DomainManager({ site }: { site: string }) {
         <p className="px-4 py-2 text-sm text-red-600 dark:text-red-400 border-b dark:border-gray-800">{error}</p>
       )}
 
+      {tunnelUrls.length > 0 && (
+        <div className="divide-y dark:divide-gray-800 border-b dark:border-gray-800">
+          {tunnelUrls.map((u) => (
+            <div key={u} className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-2 h-2 rounded-full bg-green-500 shrink-0" aria-hidden />
+                <div className="min-w-0">
+                  <a
+                    href={u}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-sm text-gray-800 dark:text-gray-200 hover:underline inline-flex items-center gap-1"
+                  >
+                    {u.replace(/^https?:\/\//, "")}
+                    <ExternalLink size={11} />
+                  </a>
+                  <div className="text-xs mt-0.5 text-green-700 dark:text-green-400 inline-flex items-center gap-1">
+                    <Lock size={11} /> Serving over HTTPS via Cloudflare Tunnel
+                  </div>
+                </div>
+              </div>
+              <Link
+                href="/dashboard/tunnel"
+                className="text-xs text-gray-500 dark:text-gray-400 hover:underline shrink-0"
+              >
+                Managed in Routes
+              </Link>
+            </div>
+          ))}
+        </div>
+      )}
+
       {domains === null ? (
         <div className="px-4 py-6 text-sm text-gray-500 dark:text-gray-400">Loading…</div>
-      ) : domains.length === 0 ? (
+      ) : domains.length === 0 && tunnelUrls.length > 0 ? null : domains.length === 0 ? (
         <div className="px-4 py-6 text-sm text-gray-500 dark:text-gray-400">
           No custom domains yet. Add one to serve this site at your own domain, same as you would on Vercel.
         </div>

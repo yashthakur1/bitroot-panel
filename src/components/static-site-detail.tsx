@@ -258,7 +258,7 @@ export default function StaticSiteDetail({ name }: { name: string }) {
         </div>
       </div>
 
-      {site && <DomainManager site={name} />}
+      {site && <DomainManager site={name} tunnelUrls={site.urls ?? []} />}
 
       {result && (
         <p

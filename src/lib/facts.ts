@@ -69,17 +69,22 @@ async function detectPlatform(): Promise<Facts["platform"]> {
 /**
  * The tailnet name, from Tailscale itself.
  *
- * jq rather than a regex over the JSON: tailscale prints `"DNSName": "…"` with a
- * space after the colon, and the first DNSName in the document belongs to a peer
- * on any host whose own entry is not printed first. The installer got both wrong.
+ * Parsed as JSON rather than with a regex: tailscale prints `"DNSName": "…"` with
+ * a space after the colon, and the first DNSName in the document belongs to a
+ * peer on any host whose own entry is not printed first. The installer got both
+ * wrong. Parsed here, not with jq: jq is not on every server, and when it was
+ * missing the failed command's error text came back as the "host" and was shown
+ * as the site's Tailscale address.
  */
 async function detectTailnetHost(): Promise<string | null> {
-  const r = await runCached(
-    `tailscale status --json 2>/dev/null | jq -r '.Self.DNSName // empty' 2>/dev/null`,
-    30_000,
-  );
-  const host = r.output.trim().replace(/\.$/, "");
-  return host || null;
+  const r = await runCached("tailscale status --json 2>/dev/null", 30_000);
+  if (!r.ok) return null;
+  try {
+    const host = String(JSON.parse(r.output)?.Self?.DNSName ?? "").replace(/\.$/, "");
+    return /^[a-z0-9.-]+$/i.test(host) ? host : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
