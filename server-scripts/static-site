@@ -229,8 +229,9 @@ cmd_create() {
     echo "  skipping tunnel route (private)"
   else
     tunnel-add "$name" "$port" >/dev/null 2>&1 || echo "  (tunnel route already present)"
-    # SIGHUP reloads ingress in place; a restart would drop every live tunnel
-    # connection, including the one serving the panel that triggered this.
+    # cloudflared has no in-place reload: SIGHUP makes it exit, pm2 starts it
+    # again with the new ingress, and every tunnelled site (the panel too)
+    # drops for a couple of seconds.
     pkill -HUP -x cloudflared 2>/dev/null || true
     echo "  published at https://$name.$DOMAIN_SUFFIX"
   fi

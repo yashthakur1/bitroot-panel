@@ -147,8 +147,10 @@ PYEOF
 }
 
 restart_cloudflared() {
+  # Not a reload: cloudflared exits on SIGHUP and pm2 restarts it with the new
+  # ingress. Every tunnelled site drops for a couple of seconds.
   pkill -HUP cloudflared 2>/dev/null || true
-  echo "  cloudflared reloaded"
+  echo "  cloudflared restarted"
 }
 
 # PM2 helpers
