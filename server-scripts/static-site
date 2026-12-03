@@ -62,13 +62,21 @@ server {
     access_log $HOME/var/log/nginx/$name.access.log;
     error_log  $HOME/var/log/nginx/$name.error.log;
 
+    add_header X-Content-Type-Options nosniff always;
     gzip on;
+
+    # Never serve hidden files (.git, .env, editor droppings) even if a build
+    # leaves them behind; .well-known stays reachable.
+    location ~ /\.(?!well-known/) {
+        return 404;
+    }
     gzip_types text/css application/javascript application/json image/svg+xml;
 
     # hashed build assets are safe to cache hard
     location ~* \.(js|css|woff2?|png|jpe?g|gif|svg|ico|webp|avif)\$ {
         expires 30d;
         add_header Cache-Control "public, immutable";
+        add_header X-Content-Type-Options nosniff always;
         try_files \$uri =404;
     }
 
@@ -118,6 +126,11 @@ build_site() {
   id="$(date -u +%Y%m%dT%H%M%SZ)-$sha"
   mkdir -p "$dir/releases"
   cp -r "$dir/src/$OUT_DIR" "$dir/releases/$id"
+  # A site with no build step publishes the repo itself (OUT_DIR=.), which
+  # would put .git - every commit, every file ever deleted - on the web. Drop
+  # top-level dotfiles from the release; .well-known is the one that is meant
+  # to be public.
+  find "$dir/releases/$id" -mindepth 1 -maxdepth 1 -name '.*' ! -name '.well-known' -exec rm -rf {} +
   switch_release "$dir" "$id"
   prune_releases "$dir"
   echo "  published $(du -sh "$dir/releases/$id" | cut -f1) from $OUT_DIR as release $id"
@@ -198,11 +211,14 @@ cmd_create() {
     "${BUILD_CMD:-npm run build}" "${OUT_DIR:-dist}" "$port" "$repo" "${branch:-}" "$DOMAIN_SUFFIX" > "$dir/.staticrc"
 
   echo "  cloning..."
-  if [ -n "$branch" ]; then
-    git clone --progress -b "$branch" "$repo" "$dir/src"
-  else
-    git clone --progress "$repo" "$dir/src"
-  fi
+  # A private repo is read with the per-site deploy key that
+  # `project deploy-key <name>` creates (same folder, same naming), and the
+  # checkout keeps using it so later pulls work too.
+  local key="$HOME/.ssh/bitpanel-deploy/$name" ssh_cmd=""
+  [ -f "$key" ] && ssh_cmd="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$HOME/.ssh/bitpanel-deploy/known_hosts"
+  GIT_SSH_COMMAND="${ssh_cmd:-${GIT_SSH_COMMAND:-ssh}}" \
+    git clone --progress ${branch:+-b "$branch"} "$repo" "$dir/src"
+  [ -n "$ssh_cmd" ] && git -C "$dir/src" config core.sshCommand "$ssh_cmd"
 
   build_site "$name" "$dir"
   register_port "$name" "$port"

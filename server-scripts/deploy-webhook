@@ -16,13 +16,21 @@
 import { createServer } from 'http';
 import { execFile } from 'child_process';
 import { createHmac, timingSafeEqual } from 'crypto';
-import { readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
 
 const CONFIG_DIR = join(homedir(), '.config', 'bitroot-panel');
 const PIPELINES = join(CONFIG_DIR, 'pipelines.json');
 const RUNS = join(CONFIG_DIR, 'pipeline-runs.json');
+
+// Static sites (server-scripts/static-site) live in ~/apps/static/<name> and
+// deploy with `static-site deploy`; everything else is a `project`. Pipelines
+// name either kind by the same field, so the command is chosen per target.
+function deployCommand(name) {
+  const staticRc = join(homedir(), 'apps', 'static', name, '.staticrc');
+  return existsSync(staticRc) ? ['static-site', ['deploy', name]] : ['project', ['deploy', name]];
+}
 
 // Read per request rather than cached at boot: the panel rewrites this file
 // when a pipeline is added, and a webhook service that needed restarting to
@@ -149,7 +157,8 @@ const server = createServer((req, res) => {
       res.end(JSON.stringify({ ok: true, deploying: pipeline.project, sha }));
 
       const env = { ...process.env, PATH: `${process.env.HOME}/bin:${process.env.PATH}` };
-      execFile('project', ['deploy', pipeline.project], { env, timeout: 600_000 }, (err, stdout, stderr) => {
+      const [cmd, args] = deployCommand(pipeline.project);
+      execFile(cmd, args, { env, timeout: 600_000 }, (err, stdout, stderr) => {
         const output = [stdout, stderr].filter(Boolean).join('\n');
         console.log(`[deploy ${pipeline.project}] ${err ? 'FAILED' : 'OK'}`);
         recordRun({
@@ -202,7 +211,8 @@ const server = createServer((req, res) => {
 
     const env = { ...process.env, PATH: `${process.env.HOME}/bin:${process.env.PATH}` };
 
-    execFile('project', ['deploy', project], { env, timeout: 300_000 }, (err, stdout, stderr) => {
+    const [cmd, args] = deployCommand(project);
+    execFile(cmd, args, { env, timeout: 300_000 }, (err, stdout, stderr) => {
       const output = [stdout, stderr].filter(Boolean).join('\n');
       if (err) {
         console.error(`[deploy ${project}] FAILED:`, err.message);
