@@ -106,6 +106,10 @@ export async function versionInfo(force = false): Promise<VersionInfo> {
 // for it. Progress is read back from the log rather than held on a connection.
 export const UPDATE_LOG = '"$HOME/.config/bitroot-panel/update.log"';
 
+// npm install rewrites package-lock.json when its version field lags package.json,
+// which it did from 0.10.3 to 0.14.5. That edit then blocked the next checkout
+// ("local changes would be overwritten"). Nobody edits the lock file on a
+// server, so it is put back before switching releases.
 export async function startUpdate(target: string): Promise<void> {
   const tag = `v${target.replace(/^v/, '')}`;
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error('invalid version');
@@ -122,6 +126,7 @@ export async function startUpdate(target: string): Promise<void> {
     `echo "== updating to ${tag} =="`,
     'cd "$APP"',
     `git fetch --depth 1 origin "refs/tags/${tag}:refs/tags/${tag}"`,
+    'git checkout -q -- package-lock.json 2>/dev/null || true',
     `git checkout -q --detach "${tag}"`,
     'echo "== installing dependencies =="',
     // Build tools live in devDependencies, and an inherited NODE_ENV=production

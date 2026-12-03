@@ -33,3 +33,10 @@ test('an unreachable GitHub is unknown, not an error', async (t) => {
   assert.equal(v.latest, null);
   assert.equal(v.updateAvailable, false);
 });
+
+test('an update puts the lock file back before switching releases', async () => {
+  const src = (await import('node:fs')).readFileSync('src/lib/version.ts', 'utf8');
+  const restore = src.indexOf('checkout -q -- package-lock.json');
+  const switchTo = src.indexOf('checkout -q --detach');
+  assert.ok(restore > -1 && restore < switchTo, 'the lock file must be restored before the checkout');
+});

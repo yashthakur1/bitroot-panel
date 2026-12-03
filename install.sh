@@ -327,11 +327,15 @@ _spin_stop     # git writes its own progress; a spinner under it corrupts the li
 if [ -d "$APP_DIR/.git" ]; then
 	git -C "$APP_DIR" remote set-url origin "$(clone_url)"
 	if [ -n "$WANT_TAG" ] && git -C "$APP_DIR" fetch --depth 1 origin "refs/tags/$WANT_TAG:refs/tags/$WANT_TAG" 2>/dev/null; then
+		# npm rewrites the lock file when its version lags package.json; that edit
+		# would block the checkout, and nobody edits it on a server.
+		git -C "$APP_DIR" checkout -q -- package-lock.json 2>/dev/null || true
 		git -C "$APP_DIR" checkout -q --detach "$WANT_TAG"
 		say "checked out $WANT_TAG"
 	else
 		# No tag asked for, or it does not exist upstream. A detached HEAD has no
 		# branch to fast-forward, so re-attach before pulling.
+		git -C "$APP_DIR" checkout -q -- package-lock.json 2>/dev/null || true
 		git -C "$APP_DIR" symbolic-ref -q HEAD >/dev/null 2>&1 || git -C "$APP_DIR" checkout -q "$DEFAULT_BRANCH" 2>/dev/null || true
 		git -C "$APP_DIR" pull --ff-only
 	fi

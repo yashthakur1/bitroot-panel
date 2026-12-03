@@ -9,6 +9,10 @@ die() { echo "error: $*" >&2; exit 1; }
 panel="$(version package.json)"
 cli="$(version cli/package.json)"
 [ "$tag" = "v$panel" ] || die "tag $tag does not match package.json version $panel"
+# A lagging lock file is rewritten by npm on every server, and that edit then
+# blocks the next update. Bump with `npm version`, which changes both.
+lock="$(version package-lock.json)"
+[ "$lock" = "$panel" ] || die "package-lock.json says $lock, package.json says $panel: bump with npm version"
 
 if [ "$tag" = "v$cli" ]; then
   # Re-running a failed release must get past a publish that already happened.
