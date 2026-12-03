@@ -82,9 +82,9 @@
 
       <h2>Updates</h2>
       <p>
-        <code>bitpanel@x.y.z</code> installs the panel released as <code>x.y.z</code> — the installer
-        checks out that tag rather than the tip of a branch. The panel then compares itself against
-        the latest published release, and can fetch, build and restart into it without a terminal.
+        <code>npx bitpanel@latest install</code> installs the newest GitHub release — the installer checks
+        out its tag rather than the tip of a branch. Set <code>BITPANEL_VERSION</code> to pick another. The panel then compares itself against
+        the latest GitHub release, and can fetch, build and restart into it without a terminal.
       </p>
       <p class="note">
         Packages are published from CI through npm trusted publishing, so each carries a signed

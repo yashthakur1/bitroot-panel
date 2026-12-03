@@ -306,7 +306,7 @@ clone_url() {
 # The version this installer belongs to, passed by the npm package. Without it
 # there is nothing to pin to and main is the only sensible answer.
 #
-# This is what makes `bitpanel@x.y.z` mean anything: the CLI pinned *this
+# This is what makes the pin mean anything: the CLI pinned *this
 # script* to the tag, but the script then cloned the default branch, so the
 # panel that arrived was whatever main happened to be that afternoon.
 WANT_TAG=""

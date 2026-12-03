@@ -19,9 +19,9 @@ A front door, not the panel. The panel is a server — it wants pm2, nginx,
 cloudflared and Garage running alongside it — and npm has no way to express
 that. So this fetches `install.sh` and hands over.
 
-The installer URL is pinned to the git tag matching this package version, so
-`bitpanel@0.1.0` installs the panel released as 0.1.0 rather than whatever the
-main branch happens to be today.
+The installer URL is pinned to the newest GitHub release, never the main branch.
+To choose a release, set `BITPANEL_VERSION`, for example
+`BITPANEL_VERSION=0.14.6 npx bitpanel@latest install`.
 
 ## Read it before you run it
 
@@ -37,7 +37,7 @@ npx bitpanel url | xargs curl -fsSL | less
 | | |
 |---|---|
 | `bitpanel install` | download and run the installer |
-| `bitpanel update` | move an existing install to this package's version |
+| `bitpanel update` | move an existing install to the newest release |
 | `bitpanel uninstall` | remove BitPanel; `--purge` removes your data too |
 | `bitpanel url` | print the installer URL without running it |
 | `bitpanel docs` | print the documentation link |

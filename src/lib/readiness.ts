@@ -526,7 +526,7 @@ async function panelVersionStep(fresh: boolean): Promise<Step> {
       id: 'version',
       title: 'Panel version',
       status: 'ready',
-      detail: `Running ${v.installed}. The registry could not be reached, so whether anything newer exists is unknown.`,
+      detail: `Running ${v.installed}. GitHub could not be reached, so whether anything newer exists is unknown.`,
       unlocks: [],
     };
   }

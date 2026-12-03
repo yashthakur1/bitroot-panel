@@ -18,11 +18,43 @@ const { version } = require('./package.json');
 const REPO = 'https://raw.githubusercontent.com/yashthakur1/bitroot-panel';
 const DOCS = 'https://yashthakur1.github.io/bitroot-panel/';
 
-// Pinned to the tag matching this package, so `bitpanel@0.1.0` installs the
-// panel that was released as 0.1.0 rather than whatever main happens to be
-// that afternoon. main moves; a published version should not.
+const LATEST_RELEASE = 'https://github.com/yashthakur1/bitroot-panel/releases/latest';
+
+// This package is published only when the launcher itself changes, so its own
+// version says nothing about the newest panel. GitHub is asked instead, through
+// a redirect that needs no credential. BITPANEL_VERSION picks a release by hand.
+// Returns null when GitHub cannot say.
+function askedOrLatest() {
+  const asked = process.env.BITPANEL_VERSION;
+  if (asked) {
+    const v = /^v?(\d+\.\d+\.\d+)$/.exec(asked)?.[1];
+    if (v) return v;
+    console.error(`BITPANEL_VERSION must look like 0.15.0, not "${asked}"`);
+    process.exit(1);
+  }
+  const r = spawnSync(
+    'curl',
+    ['-sSI', '-o', '/dev/null', '-m', '20', '-w', '%{redirect_url}', LATEST_RELEASE],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+  );
+  return /\/releases\/tag\/v(\d+\.\d+\.\d+)$/.exec((r.stdout ?? '').trim())?.[1] ?? null;
+}
+
+// Looked up once, and only by commands that need it. If GitHub cannot say, the
+// release this package shipped with is the known-good answer.
+let target;
+let known;
+function release() {
+  if (!target) {
+    known = askedOrLatest();
+    target = known ?? version;
+  }
+  return target;
+}
+
+// Pinned to a release tag rather than main: main moves, a release does not.
 const script = (name) => ({
-  tag: `${REPO}/v${version}/${name}`,
+  tag: `${REPO}/v${release()}/${name}`,
   main: `${REPO}/main/${name}`,
 });
 
@@ -76,7 +108,7 @@ if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
   console.log(`bitpanel ${version} — installer for BitPanel
 
   bitpanel install     download and run the installer (Debian/Ubuntu)
-  bitpanel update      move an existing install to this package's version
+  bitpanel update      move an existing install to the newest release
   bitpanel uninstall   remove BitPanel; add --purge to remove your data too
   bitpanel url         print the installer URL without running it
   bitpanel docs        print the documentation link
@@ -97,7 +129,7 @@ if (cmd === 'url') {
   // Printing an unpinned URL silently is the failure worth avoiding: it looks
   // identical to a pinned one, and the difference is which code you install.
   if (!pinned) {
-    console.warn(`warning: no v${version} tag found — this is main, not a released version`);
+    console.warn(`warning: no v${release()} tag found — this is main, not a released version`);
   }
   console.log(url);
   process.exit(0);
@@ -108,8 +140,8 @@ if (cmd === 'docs') {
   process.exit(0);
 }
 
-// Removal runs the same way as installation: fetch the script for this exact
-// version and hand over. The extra arguments (--purge, --yes) are passed
+// Removal runs the same way as installation: fetch the release's script and hand
+// over. The extra arguments (--purge, --yes) are passed
 // through unchanged, and the script does the asking — it is the only side that
 // knows what is about to be destroyed.
 if (cmd === 'uninstall') {
@@ -164,9 +196,9 @@ if (spawnSync('curl', ['--version'], { stdio: 'ignore' }).status !== 0) {
 }
 
 // An update is the installer run again: it keeps .env and moves the checkout to
-// this version's tag. The checks are what make it an update - it must not
-// install onto a bare machine, and must not go backwards, which an old copy in
-// npx's cache would otherwise do without saying so.
+// the release's tag. The checks are what make it an update - it must not
+// install onto a bare machine, must not go backwards, and must not guess which
+// release is newest when GitHub did not answer.
 if (cmd === 'update') {
   const dir = process.env.BITPANEL_DIR || join(homedir(), 'apps', 'bitroot-panel');
   if (!existsSync(join(dir, '.git'))) {
@@ -174,35 +206,38 @@ if (cmd === 'update') {
     process.exit(1);
   }
   const have = installedVersion(dir);
-  if (have && newerThan(have, version)) {
-    console.error(`BitPanel ${have} is installed, which is newer than this package (${version}).
-Nothing was changed. Try: npx bitpanel@latest update`);
+  const want = release();
+  if (!known) {
+    console.error('Could not ask GitHub for the newest release. Nothing was changed.');
     process.exit(1);
   }
-  if (have === version) {
-    console.log(`BitPanel ${have} is already installed. If you expected a newer one, run:
-  npx bitpanel@latest update`);
+  if (have && newerThan(have, want)) {
+    console.error(`BitPanel ${have} is installed, which is newer than ${want}. Nothing was changed.`);
+    process.exit(1);
+  }
+  if (have === want) {
+    console.log(`BitPanel ${have} is already the newest release.`);
     process.exit(0);
   }
-  console.log(`Updating BitPanel ${have ?? '(unknown version)'} -> ${version}`);
+  console.log(`Updating BitPanel ${have ?? '(unknown version)'} -> ${want}`);
 }
 
 const { url, pinned } = scriptUrl('install.sh');
 if (!pinned && cmd === 'update') {
-  console.error(`Could not find release v${version} on GitHub. Nothing was changed.`);
+  console.error(`Could not find release v${release()} on GitHub. Nothing was changed.`);
   process.exit(1);
 }
 if (!pinned) {
-  console.warn(`note: no v${version} tag published yet — installing from main instead\n`);
+  console.warn(`note: no v${release()} tag published yet — installing from main instead\n`);
 }
 
 // Piped straight to bash rather than written to a temp file: nothing is left on
 // disk if it fails, and it is the same script the docs tell you to read first.
 console.log(`Fetching ${url}\n`);
 // The version travels with the request, so the installer can check out the tag
-// that matches this package. Without it the script pins itself and then clones
-// whatever main is, which makes the version on the package a decoration.
-const child = spawn('bash', ['-c', `set -o pipefail; curl -fsSL ${url} | BITPANEL_VERSION=${version} bash`], {
+// it belongs to. Without it the script pins itself and then clones
+// whatever main is.
+const child = spawn('bash', ['-c', `set -o pipefail; curl -fsSL ${url} | BITPANEL_VERSION=${release()} bash`], {
   stdio: 'inherit',
 });
 child.on('exit', (code) => process.exit(code ?? 1));

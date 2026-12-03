@@ -1,11 +1,14 @@
 // What version of the panel is running here, and is there a newer one.
 //
-// npm is the release channel of record: the tag, the published package and the
-// installer all carry the same version, so asking the registry avoids GitHub's
-// unauthenticated rate limit and needs no credential.
+// GitHub releases are the record. CI creates one only after the tests pass, so a
+// tag whose checks failed is never offered. github.com/.../releases/latest
+// answers with a redirect naming the tag: no credential, and none of the API's
+// rate limit. npm used to be asked, which forced an npm publish per release.
 
 import { run } from './runner';
 import { shq } from './validate';
+
+const LATEST_RELEASE = 'https://github.com/yashthakur1/bitroot-panel/releases/latest';
 
 const APP = '"$HOME/apps/bitroot-panel"';
 
@@ -14,7 +17,7 @@ export interface VersionInfo {
   installed: string | null;
   /** Short commit, always available. */
   commit: string | null;
-  /** Latest published, or null if the registry could not be reached. */
+  /** Latest published, or null if GitHub could not be reached. */
   latest: string | null;
   updateAvailable: boolean;
   /** True when running a branch rather than a release. */
@@ -39,24 +42,34 @@ function newer(a: string, b: string): boolean {
   return false;
 }
 
+/**
+ * The version a releases/latest redirect points at. With no releases it points
+ * at the bare list instead, which is not a version and must not become one.
+ */
+export function releaseFromLocation(location: string | null): string | null {
+  return /\/releases\/tag\/v(\d+\.\d+\.\d+)$/.exec(location ?? '')?.[1] ?? null;
+}
+
 let cached: { at: number; latest: string | null } | null = null;
 
 async function latestPublished(force = false): Promise<string | null> {
-  // Cached for a minute, not an hour. The hour was chosen to avoid hitting npm
+  // Cached for a minute, not an hour. The hour was chosen to avoid hitting GitHub
   // on every visit to the setup page, but it meant a plain page load could
   // answer "up to date" from a check made fifty minutes earlier - stating a
   // stale cache as a fact, and leaving the real answer behind a button nobody
-  // knows they have to press. One request to npm per minute is not a load
+  // knows they have to press. One request per minute is not a load
   // problem; silently reporting the wrong version is a correctness one.
   //
   // An explicit re-scan still bypasses it entirely.
   if (!force && cached && Date.now() - cached.at < 60 * 1000) return cached.latest;
   try {
-    const res = await fetch('https://registry.npmjs.org/bitpanel/latest', {
+    const res = await fetch(LATEST_RELEASE, {
+      method: 'HEAD',
+      redirect: 'manual',
       cache: 'no-store',
       signal: AbortSignal.timeout(8000),
     });
-    const v = res.ok ? clean((await res.json())?.version) : null;
+    const v = releaseFromLocation(res.headers.get('location'));
     cached = { at: Date.now(), latest: v };
     return v;
   } catch {

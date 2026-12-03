@@ -1,4 +1,6 @@
-# Publishes the bitpanel CLI to npm when a v* tag is pushed.
+# Releases the panel when a v* tag is pushed. Panels learn of it from the GitHub
+# release made at the end, after the tests have passed. npm is published only
+# when the launcher in cli/ changed; every other release skips it.
 #
 # Uses npm trusted publishing (OIDC) rather than a long-lived token: the job
 # proves its identity to npm through GitHub's OIDC provider, so there is no
@@ -21,8 +23,8 @@ on:
     tags:
       - 'v*'
   # Run by hand to check the workflow itself still works. This path deliberately
-  # cannot publish: it checks out, installs and packs, then stops. Pushing a tag
-  # stays the only way anything reaches the registry, which is what keeps the
+  # cannot publish: it checks out, tests and packs, then stops. Pushing a tag
+  # stays the only way anything is released, which is what keeps the
   # published artefact tied to a ref rather than to whoever pressed a button.
   workflow_dispatch:
 
@@ -34,6 +36,8 @@ jobs:
       id-token: write # required for OIDC; without it npm cannot verify the job
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # tags and history, to tell whether cli/ changed
 
       - uses: actions/setup-node@v5
         with:
@@ -44,27 +48,19 @@ jobs:
       # predates OIDC support.
       - run: npm install -g npm@latest
 
-      # The tag is the source of truth for the version. A mismatch here means
-      # the published package would not match the tag it claims to come from,
-      # which is exactly the confusion pinning was meant to remove.
-      - name: Check the tag matches the package version
+      # cli/package.json keeps the version it was last published as. Equal to the
+      # tag means publish; older means skip, but only if cli/ really is unchanged.
+      - name: Check versions and decide whether npm needs a publish
+        id: npm
         if: github.event_name == 'push'
-        working-directory: cli
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          pkg="$(node -p "require('./package.json').version")"
-          if [ "$tag" != "$pkg" ]; then
-            echo "tag $GITHUB_REF_NAME does not match cli/package.json version $pkg" >&2
-            exit 1
-          fi
-          echo "publishing $pkg from tag $GITHUB_REF_NAME"
+        run: bash scripts/release-check.sh "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
       # `install` shipped broken for months because nothing here ever ran it.
-      # These tests run the commands with curl and bash replaced by stand-ins.
-      - name: Run the launcher's commands
+      # The tests run its commands with curl and bash replaced by stand-ins.
+      - name: Test
         run: |
           npm ci --no-audit --no-fund
-          node --import tsx --test src/lib/__tests__/cli.test.ts
+          npm test
 
       # Catches a broken bin path or a missing file before it reaches the
       # registry, where a bad version can only be deprecated, never replaced.
@@ -72,8 +68,8 @@ jobs:
         working-directory: cli
         run: npm pack --dry-run
 
-      - name: Publish
-        if: github.event_name == 'push'
+      - name: Publish the launcher to npm
+        if: steps.npm.outputs.publish == 'yes'
         working-directory: cli
         run: npm publish
 
@@ -83,3 +79,17 @@ jobs:
           echo "Workflow validated: checkout, node, npm and packing all work."
           echo "Nothing was published — push a v* tag to release."
 
+  # Separate, so the job that runs tests and dependencies cannot write to the
+  # repository. This one runs no project code.
+  release:
+    needs: publish
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the GitHub release panels look for
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"

@@ -62,16 +62,7 @@ test('--version prints a bare version', () => {
   assert.match(run('--version').out.trim(), /^\d+\.\d+\.\d+$/);
 });
 
-test('the fetched script is pinned to this version', () => {
-  const version = run('--version').out.trim();
-  const { out } = run('url');
-  assert.ok(
-    out.includes(`/v${version}/`) || out.includes('/main/'),
-    `url should be pinned to v${version}, or fall back to main: ${out.trim()}`,
-  );
-});
-
-function sandbox(opts: { installed?: string; tagMissing?: boolean; bashExit?: number } = {}) {
+function sandbox(opts: { installed?: string; tagMissing?: boolean; offline?: boolean; bashExit?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'bitpanel-cli-'));
   const bin = join(dir, 'bin');
   const app = join(dir, 'app');
@@ -81,7 +72,13 @@ function sandbox(opts: { installed?: string; tagMissing?: boolean; bashExit?: nu
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
     chmodSync(join(bin, name), 0o755);
   };
-  stub('curl', opts.tagMissing ? 'case "$*" in *--head*) exit 22;; esac; exit 0' : 'exit 0');
+  stub(
+    'curl',
+    `case "$*" in
+*releases/latest*) ${opts.offline ? 'exit 6' : `printf '%s' 'https://github.com/yashthakur1/bitroot-panel/releases/tag/v${LATEST}'`};;
+*--head*) exit ${opts.tagMissing ? 22 : 0};;
+esac`,
+  );
   stub('bash', `printf '%s\\n' "$*" >> '${log}'; exit ${opts.bashExit ?? 0}`);
   stub('git', 'exit 128');
   writeFileSync(log, '');
@@ -95,43 +92,46 @@ function sandbox(opts: { installed?: string; tagMissing?: boolean; bashExit?: nu
     preload,
     "require('os').platform = () => process.env.FAKE_PLATFORM; require('module').syncBuiltinESMExports();",
   );
-  return (cmd: string, os = 'linux') => {
+  return (cmd: string, os = 'linux', env: Record<string, string> = {}) => {
     const r = spawnSync(process.execPath, ['-r', preload, CLI, cmd], {
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, BITPANEL_DIR: app, FAKE_PLATFORM: os },
+      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, BITPANEL_DIR: app, FAKE_PLATFORM: os, ...env },
     });
     return { out: r.stdout + r.stderr, code: r.status, ran: readFileSync(log, 'utf8') };
   };
 }
 
+// Not this package's version: the launcher must follow GitHub, not itself.
+const LATEST = '55.4.3';
 const VERSION = run('--version').out.trim();
 
-test('install runs the installer pinned to this version', () => {
+test('install runs the installer pinned to the newest release', () => {
   const r = sandbox()('install');
   assert.equal(r.code, 0, r.out);
-  assert.ok(r.ran.includes(`/v${VERSION}/install.sh`), r.out);
-  assert.ok(r.ran.includes(`BITPANEL_VERSION=${VERSION}`));
+  assert.ok(r.ran.includes(`/v${LATEST}/install.sh`), r.out);
+  assert.ok(r.ran.includes(`BITPANEL_VERSION=${LATEST}`));
   assert.ok(r.ran.includes('pipefail'), 'a failed download must not look like success');
 });
 
 test('uninstall runs the uninstaller', () => {
-  assert.ok(sandbox()('uninstall').ran.includes(`/v${VERSION}/uninstall.sh`));
+  assert.ok(sandbox()('uninstall').ran.includes(`/v${LATEST}/uninstall.sh`));
 });
 
 test('a failing installer fails the command', () => {
   assert.equal(sandbox({ bashExit: 7 })('install').code, 7);
 });
 
-test('update moves an older install to this version', () => {
+test('update moves an older install to the newest release', () => {
   const r = sandbox({ installed: '0.0.1' })('update');
   assert.equal(r.code, 0, r.out);
-  assert.ok(r.ran.includes(`BITPANEL_VERSION=${VERSION}`));
+  assert.ok(r.ran.includes(`BITPANEL_VERSION=${LATEST}`));
 });
 
 for (const [why, opts, os] of [
   ['BitPanel is not installed', {}, 'linux'],
   ['the install is newer', { installed: '99.10.0' }, 'linux'],
   ['the release tag is missing', { installed: '0.0.1', tagMissing: true }, 'linux'],
+  ['GitHub does not answer', { installed: '0.0.1', offline: true }, 'linux'],
   ['this is Termux', { installed: '0.0.1' }, 'android'],
 ] as const) {
   test(`update changes nothing when ${why}`, () => {
@@ -141,8 +141,24 @@ for (const [why, opts, os] of [
   });
 }
 
-test('update does nothing when already on this version', () => {
-  const r = sandbox({ installed: VERSION })('update');
+test('update does nothing when already on the newest release', () => {
+  const r = sandbox({ installed: LATEST })('update');
   assert.equal(r.code, 0);
   assert.equal(r.ran, '');
+});
+
+test('install falls back to its own release when GitHub does not answer', () => {
+  assert.ok(sandbox({ offline: true })('install').ran.includes(`BITPANEL_VERSION=${VERSION}`));
+});
+
+test('BITPANEL_VERSION picks a release, and junk in it is refused', () => {
+  const pick = (v: string) => sandbox()('install', 'linux', { BITPANEL_VERSION: v });
+  assert.ok(pick('0.12.1').ran.includes('/v0.12.1/install.sh'));
+  const bad = pick('1.0.0; rm -rf x');
+  assert.equal(bad.code, 1);
+  assert.equal(bad.ran, '');
+});
+
+test('url prints the newest release', () => {
+  assert.match(sandbox()('url').out, new RegExp(`/v${LATEST}/install.sh`));
 });
