@@ -1,15 +1,30 @@
-// Phone alerts through ntfy (https://ntfy.sh): an approval waiting is useless if
+// Phone alerts through the TeamLife app: an approval waiting is useless if
 // nobody knows it is waiting.
 //
-// Optional, like email. NTFY_URL is the topic to post to, for example
-// https://ntfy.sh/<a long random topic>, or a self-hosted server. A topic on the
-// public server is readable by anyone who knows its name, so the name must be
-// unguessable, and the messages carry only an action and an app name — never a
-// secret. NTFY_TOKEN is sent as a bearer token when the server needs one.
-// BITPANEL_URL, when set, makes the alert open the Activity page.
+// TeamLife (team.bitroot.club) already pushes to its phone app. Its route
+// /api/notifications/external takes a shared secret, and sends only to the
+// people TeamLife itself allows (EXTERNAL_NOTIFY_RECIPIENTS there). So a
+// leaked secret cannot reach anyone else.
+//
+// Optional, like email:
+//   TEAMLIFE_NOTIFY_SECRET  the shared secret (32+ characters); unset = off
+//   TEAMLIFE_NOTIFY_URL     defaults to team.bitroot.club's route
+//   NOTIFY_TO               comma-separated emails; unset = everyone TeamLife allows
+//   BITPANEL_URL            when set, tapping the alert opens the Activity page
+//
+// Messages carry an action and an app name only, never a secret.
+
+const DEFAULT_URL = 'https://team.bitroot.club/api/notifications/external';
 
 export function notifyConfigured(): boolean {
-  return /^https?:\/\/[^/]+\/[A-Za-z0-9_-]{8,}$/.test(process.env.NTFY_URL ?? '');
+  return (process.env.TEAMLIFE_NOTIFY_SECRET ?? '').length >= 32;
+}
+
+function target(): string {
+  const u = process.env.TEAMLIFE_NOTIFY_URL || DEFAULT_URL;
+  // The secret goes in a header, so it must never travel over plain http.
+  if (!/^https:\/\//.test(u)) throw new Error('TEAMLIFE_NOTIFY_URL must be https');
+  return u;
 }
 
 export async function notify(opts: {
@@ -17,24 +32,38 @@ export async function notify(opts: {
   message: string;
   urgent?: boolean;
 }): Promise<{ ok: boolean; message: string }> {
-  if (!notifyConfigured()) return { ok: false, message: 'NTFY_URL is not set' };
-  const headers: Record<string, string> = {
-    Title: opts.title.replace(/[^\x20-\x7e]/g, '').slice(0, 120),
-    Priority: opts.urgent ? 'high' : 'default',
-    Tags: opts.urgent ? 'warning' : 'white_check_mark',
-  };
+  if (!notifyConfigured()) return { ok: false, message: 'TEAMLIFE_NOTIFY_SECRET is not set' };
+  const to = (process.env.NOTIFY_TO ?? '')
+    .split(',')
+    .map((e) => e.trim())
+    .filter(Boolean);
   const base = process.env.BITPANEL_URL?.replace(/\/+$/, '');
-  if (base && /^https?:\/\//.test(base)) headers.Click = `${base}/dashboard/activity`;
-  if (process.env.NTFY_TOKEN) headers.Authorization = `Bearer ${process.env.NTFY_TOKEN}`;
   try {
-    const res = await fetch(process.env.NTFY_URL!, {
+    const res = await fetch(target(), {
       method: 'POST',
-      headers,
-      body: opts.message.slice(0, 1000),
+      headers: {
+        Authorization: `Bearer ${process.env.TEAMLIFE_NOTIFY_SECRET}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: opts.title.slice(0, 100),
+        body: opts.message.slice(0, 500),
+        ...(base && /^https:\/\//.test(base) ? { url: `${base}/dashboard/activity` } : {}),
+        // One tag per kind, so a new alert replaces the last on the phone
+        // instead of stacking.
+        tag: opts.urgent ? 'bitpanel-approval' : 'bitpanel',
+        ...(to.length ? { to } : {}),
+      }),
       signal: AbortSignal.timeout(10_000),
     });
-    return res.ok ? { ok: true, message: 'sent' } : { ok: false, message: `ntfy: HTTP ${res.status}` };
+    const data = (await res.json().catch(() => null)) as { sent?: number; error?: string } | null;
+    if (!res.ok) return { ok: false, message: `TeamLife: ${data?.error ?? `HTTP ${res.status}`}` };
+    // 200 with nothing sent means no phone is signed in to TeamLife for the
+    // recipient. Saying "sent" there would hide exactly that.
+    return data?.sent
+      ? { ok: true, message: `sent to ${data.sent} device${data.sent > 1 ? 's' : ''}` }
+      : { ok: false, message: 'TeamLife found no signed-in phone for the recipient' };
   } catch (e) {
-    return { ok: false, message: `ntfy: ${(e as Error).message}` };
+    return { ok: false, message: `TeamLife: ${(e as Error).message}` };
   }
 }

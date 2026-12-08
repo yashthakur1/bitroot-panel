@@ -190,7 +190,7 @@ export default function ActivityPage() {
           <h2 className="text-lg font-medium">Waiting for you {pending.length > 0 && `(${pending.length})`}</h2>
           <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
             {notifyOn ? <Bell size={14} /> : <BellOff size={14} />}
-            {notifyOn ? 'Phone alerts on' : 'Phone alerts off: set NTFY_URL in .env'}
+            {notifyOn ? 'TeamLife alerts on' : 'TeamLife alerts off: set TEAMLIFE_NOTIFY_SECRET in .env'}
             {notifyOn && (
               <Button variant="outline" size="sm" disabled={busy === 'notify'} onClick={testNotify}>
                 Send a test

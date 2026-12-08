@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     if (body.action === 'test-notify') {
-      const r = await notify({ title: 'BitPanel test', message: `Sent by ${me.email}. Approvals will arrive like this.` });
+      const r = await notify({ title: 'BitPanel test', message: `Sent by ${me.email}. Agent approvals will arrive like this.` });
       return NextResponse.json(r, { status: r.ok ? 200 : 502 });
     }
 
