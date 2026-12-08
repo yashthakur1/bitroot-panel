@@ -555,9 +555,19 @@ else pm2 start garage --name garage -- server >/dev/null 2>&1 || true; fi
 # PORT has to be in the real environment: next start reads it there, not from
 # .env, so writing PORT into .env alone silently leaves the panel on 3000
 # while every link, nginx vhost and doc points at 3210.
+#
+# On an update the panel restarts through panel-restart, which reads .env into
+# the environment first. A bare `pm2 restart --update-env` passes on only this
+# shell's environment, so settings added to .env since the panel first started
+# (TEAMLIFE_*, BITPANEL_URL, ...) were dropped by every update until someone
+# restarted the panel by hand.
 pm2_dedupe bitroot-panel
 if pm2_has bitroot-panel; then
-	PORT="$PANEL_PORT" pm2 restart bitroot-panel --update-env >/dev/null
+	if [ -f "$APP_DIR/.env" ] && [ -x "$BIN_DIR/panel-restart" ]; then
+		PORT="$PANEL_PORT" BITPANEL_APP="$APP_DIR" "$BIN_DIR/panel-restart" >/dev/null
+	else
+		PORT="$PANEL_PORT" pm2 restart bitroot-panel --update-env >/dev/null
+	fi
 else
 	PORT="$PANEL_PORT" pm2 start npm --name bitroot-panel --cwd "$APP_DIR" -- start >/dev/null 2>&1 || true
 fi
