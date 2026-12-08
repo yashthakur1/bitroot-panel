@@ -430,3 +430,11 @@ test('static-site create keeps an empty build ("no build"), defaults an unset on
   assert.equal(run({ BUILD_CMD: '' }), "''");
   assert.equal(run({}), 'npm\\ run\\ build');
 });
+
+test('deployKey needs an ssh source', async () => {
+  const { parseSpec } = await spec();
+  assert.equal(parseSpec({ ...base, source: 'git@github.com:o/shop.git', deployKey: true }, ROOT).deployKey, true);
+  assert.equal(parseSpec(base, ROOT).deployKey, false);
+  assert.throws(() => parseSpec({ ...base, source: 'https://github.com/o/shop.git', deployKey: true }, ROOT), /ssh source/);
+  assert.throws(() => parseSpec({ ...base, deployKey: 'yes' }, ROOT), /true or false/);
+});

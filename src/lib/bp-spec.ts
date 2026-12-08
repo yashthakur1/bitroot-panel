@@ -44,6 +44,8 @@ export interface BpSpec {
   databases: BpDatabase[];
   /** Custom domains, served through Traefik with a certificate. */
   domains: string[];
+  /** Clone a private repo over ssh with this app's own deploy key (bp deploy-key). */
+  deployKey: boolean;
 }
 
 export interface BpDatabase {
@@ -70,7 +72,7 @@ export function databaseFor(app: string, name: string): BpDatabase {
 
 const KNOWN = new Set([
   '$schema', 'name', 'type', 'source', 'branch', 'root', 'build', 'start', 'out',
-  'port', 'public', 'releases', 'env', 'secrets', 'databases', 'domains',
+  'port', 'public', 'releases', 'env', 'secrets', 'databases', 'domains', 'deployKey',
 ]);
 
 // Part of the design, not built yet. Refused by name, so a file that uses one
@@ -145,6 +147,11 @@ export function parseSpec(input: unknown, projectsRoot: string): BpSpec {
 
   if (typeof o.source !== 'string' || !o.source) throw new ValidationError('source is required');
   const source = isLocalSource(o.source) ? assertLocalSource(o.source, projectsRoot) : assertRepo(o.source);
+
+  const deployKey = bool(o.deployKey, 'deployKey', false);
+  if (deployKey && !/^(git@|ssh:\/\/)/.test(source)) {
+    throw new ValidationError('deployKey needs an ssh source, like git@github.com:owner/repo.git');
+  }
 
   let port: number | 'auto' = 'auto';
   if (o.port !== undefined && o.port !== 'auto') {
@@ -223,6 +230,7 @@ export function parseSpec(input: unknown, projectsRoot: string): BpSpec {
       secrets: [],
       databases: [],
       domains,
+      deployKey,
     };
   }
 
@@ -242,5 +250,6 @@ export function parseSpec(input: unknown, projectsRoot: string): BpSpec {
     secrets,
     databases,
     domains,
+    deployKey,
   };
 }

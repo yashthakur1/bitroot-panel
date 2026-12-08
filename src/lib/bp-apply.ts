@@ -86,7 +86,7 @@ export function applyPlan(spec: BpSpec, plan: Plan, who: { actor: string; tokenI
             case 'create': {
               const cmd =
                 (isLocalSource(step.source) ? `${trustSourceCmd(step.source)} && ` : '') +
-                `${settingsEnv(settings ?? spec)} GIT_TERMINAL_PROMPT=0 ` +
+                `${settingsEnv(settings ?? spec)} GIT_TERMINAL_PROMPT=0 ${spec.deployKey ? 'DEPLOY_KEY=1 ' : ''}` +
                 `project clone ${shq(spec.name)} ${shq(step.source)} ${step.port} ${shq(step.branch)}` +
                 (step.public ? '' : ' --no-tunnel');
               if ((await shell(cmd, say)) !== 0) {

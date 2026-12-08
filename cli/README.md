@@ -1,5 +1,25 @@
 # bitpanel
 
+Two commands for **BitPanel** — a self-hosted deploy panel for a machine you own:
+
+- `bitpanel` installs and updates the panel on the server.
+- `bp` makes apps live on it from a `bitpanel.json` file — from the server, or
+  from your laptop over Tailscale.
+
+```bash
+npm install -g bitpanel
+bp login --url http://my-server:3210
+cd my-app && bp init && git add -A && git commit -m "Add bitpanel.json" && git push
+bp up
+```
+
+`bp` has no dependencies. The panel checks every call: who owns each app, a log
+of every change, and approval from a person before an AI agent changes an app it
+did not create. Full guide:
+[docs/bp.md](https://github.com/yashthakur1/bitroot-panel/blob/main/docs/bp.md).
+
+## Installing the panel
+
 Installer for **BitPanel** — a self-hosted deploy panel for a machine you own.
 It runs Node apps and static sites, routes them through Cloudflare, serves
 S3-compatible object storage, and keeps track of what every removal leaves

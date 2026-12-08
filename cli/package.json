@@ -1,13 +1,15 @@
 {
   "name": "bitpanel",
-  "version": "0.14.7",
-  "description": "Installer for BitPanel — a self-hosted deploy panel for a machine you own",
+  "version": "0.18.0",
+  "description": "BitPanel: the installer, and bp, the command line that makes apps live on a BitPanel server",
   "bin": {
-    "bitpanel": "index.js"
+    "bitpanel": "index.js",
+    "bp": "bp.js"
   },
   "type": "module",
   "files": [
     "index.js",
+    "bp.js",
     "README.md",
     "LICENSE"
   ],

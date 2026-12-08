@@ -6,7 +6,11 @@
 // talks to the panel's /api/v1, and shows what happened. No dependencies.
 //
 // The token comes from BP_TOKEN or ~/.config/bitpanel/token (bp login).
-// The panel address from BP_URL, or this machine's panel.
+// The panel address from BP_URL, then `bp login --url` (saved in
+// ~/.config/bitpanel/config.json), then this machine's panel.
+//
+// On a laptop the panel is another machine, reached over Tailscale: there the
+// source "." means the repo's git remote, and the commit must be pushed.
 
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -16,6 +20,7 @@ import { createInterface } from 'node:readline';
 
 const CONFIG_DIR = join(homedir(), '.config', 'bitpanel');
 const TOKEN_FILE = join(CONFIG_DIR, 'token');
+const CONFIG_FILE = join(CONFIG_DIR, 'config.json');
 const FILE = 'bitpanel.json';
 
 // Exit codes, so an agent can branch without reading text.
@@ -29,7 +34,7 @@ const opt = (name, fallback) => {
   const i = argv.indexOf(name);
   return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : fallback;
 };
-const VALUED = new Set(['--file', '--lines', '--limit', '--dir', '--app']);
+const VALUED = new Set(['--file', '--lines', '--limit', '--dir', '--app', '--url']);
 const words = argv.filter((a, i) => !a.startsWith('--') && !VALUED.has(argv[i - 1]));
 const JSON_OUT = flags.has('--json');
 
@@ -50,8 +55,17 @@ function fail(message, next, code = FAIL, data = {}) {
 
 // ─── connection ──────────────────────────────────────────────────────────────
 
+function savedConfig() {
+  try {
+    return JSON.parse(readFileSync(CONFIG_FILE, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
 function panelUrl() {
   if (process.env.BP_URL) return process.env.BP_URL.replace(/\/+$/, '');
+  if (typeof savedConfig().url === 'string') return savedConfig().url;
   // On the server itself: the panel's own port, from its .env.
   let port = '3210';
   try {
@@ -61,6 +75,15 @@ function panelUrl() {
     // not on the server; the default is right for a standard install
   }
   return `http://127.0.0.1:${port}`;
+}
+
+/** True when the panel is another machine: then it cannot read folders here. */
+function panelIsRemote() {
+  try {
+    return !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(new URL(panelUrl()).hostname);
+  } catch {
+    return false;
+  }
 }
 
 function token() {
@@ -126,8 +149,33 @@ function readSpec() {
     fail('the repo has no commits yet', 'commit first: git add -A && git commit -m "first commit"', USAGE);
   }
 
-  const source = spec.source === undefined || spec.source === '.' ? top : spec.source;
+  let source = spec.source === undefined || spec.source === '.' ? top : spec.source;
+  if (panelIsRemote() && source.startsWith('/')) source = remoteSource(top, commit, spec);
   return { spec: { ...spec, source }, commit, dir: top };
+}
+
+// From a laptop the server cannot read this folder, so it clones the repo's
+// remote instead, and can only deploy a commit that is on it.
+function remoteSource(top, commit, spec) {
+  let origin;
+  try {
+    origin = git(top, 'remote', 'get-url', 'origin');
+  } catch {
+    fail('this repo has no remote called origin', 'the panel is another machine: push the repo (for example to GitHub) first', BLOCKED);
+  }
+  if (/^(\/|file:|\.)/.test(origin)) fail(`origin is a folder on this machine (${origin})`, 'push the repo to GitHub or similar, and set that as origin', BLOCKED);
+  try {
+    git(top, 'fetch', '--quiet', 'origin');
+  } catch {
+    // offline or no access: the check below then uses what this repo knows
+  }
+  if (!git(top, 'branch', '-r', '--contains', commit)) {
+    fail(`commit ${commit.slice(0, 7)} is not pushed to origin`, 'run: git push', BLOCKED, { commit });
+  }
+  // A private GitHub repo is read over ssh with the app's deploy key.
+  const gh = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(\.git)?\/?$/.exec(origin);
+  if (spec.deployKey && gh) return `git@github.com:${gh[1]}/${gh[2]}.git`;
+  return origin;
 }
 
 // ─── approvals ───────────────────────────────────────────────────────────────
@@ -187,6 +235,18 @@ async function stream(res) {
 // ─── commands ────────────────────────────────────────────────────────────────
 
 async function cmdLogin() {
+  // bp login --url http://my-server:3210 : a panel on another machine, over Tailscale.
+  const url = opt('--url', null);
+  if (url !== null) {
+    let u;
+    try {
+      u = new URL(url);
+    } catch {
+      fail('that is not a URL', 'for example: bp login --url http://my-server:3210', USAGE);
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') fail('the URL must start with http:// or https://', null, USAGE);
+    process.env.BP_URL = u.origin;
+  }
   console.error('Paste a BitPanel token (panel → Activity → Tokens), then press Enter:');
   const t = (await readSecret()).trim();
   if (!/^bp_[a-f0-9]{8}_[A-Za-z0-9_-]{43}$/.test(t)) fail('that does not look like a BitPanel token', 'copy the whole token, starting with bp_', USAGE);
@@ -195,6 +255,7 @@ async function cmdLogin() {
   mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
   writeFileSync(TOKEN_FILE, t + '\n', { mode: 0o600 });
   chmodSync(TOKEN_FILE, 0o600);
+  if (url !== null) writeFileSync(CONFIG_FILE, JSON.stringify({ ...savedConfig(), url: process.env.BP_URL }, null, 2) + '\n', { mode: 0o600 });
   out(`✓ signed in as ${data.actor}. Token saved in ${TOKEN_FILE}`, { ok: true, actor: data.actor, file: TOKEN_FILE });
 }
 
@@ -489,9 +550,25 @@ async function cmdRemove() {
   fail('could not remove ' + name, null, FAIL);
 }
 
+async function cmdDeployKey() {
+  const name = appName();
+  const { res, data } = await api('GET', `/api/v1/apps/${encodeURIComponent(name)}/deploy-key`);
+  if (!res.ok) fail(data.error ?? `HTTP ${res.status}`);
+  out(
+    [
+      data.publicKey,
+      '',
+      `Add it to the repo as a read-only deploy key (GitHub: Settings → Deploy keys → Add).`,
+      `Then set "deployKey": true and an ssh source in ${FILE}, or leave "source": "." on a laptop.`,
+    ].join('\n'),
+    data,
+  );
+}
+
 const HELP = `bp — make apps live on this BitPanel server
 
-  bp login                    save a token (read from stdin, not shown)
+  bp login [--url URL]        save a token (read from stdin, not shown), and the
+                              panel's address when it is another machine
   bp whoami                   who the token acts as
   bp init [name]              write bitpanel.json for this folder
   bp up --plan                show what bp up would change
@@ -505,6 +582,7 @@ const HELP = `bp — make apps live on this BitPanel server
   bp releases [app]           kept releases, newest first
   bp rollback [app] [id]      serve the release before the live one, or the one named
   bp remove <app>             take an app off the server (files and databases are kept)
+  bp deploy-key [app]         the server's key for a private repo
   bp adopt <app> <owner>      (people only) set who owns an app
 
   --json   output for scripts and agents     --dir D   project folder
@@ -522,6 +600,7 @@ const commands = {
   releases: cmdReleases,
   rollback: cmdRollback,
   remove: cmdRemove,
+  'deploy-key': cmdDeployKey,
   adopt: cmdAdopt,
 };
 

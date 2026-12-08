@@ -16,6 +16,33 @@ bp up --plan             # shows what will change
 bp up                    # makes it live
 ```
 
+## From a laptop
+
+`bp` is in the `bitpanel` npm package. The laptop reaches the panel over
+Tailscale; the panel's port is not open to the internet.
+
+```sh
+npm install -g bitpanel
+bp login --url http://my-server:3210   # your Tailscale name for the server
+cd my-app && bp init
+git add -A && git commit -m "Add bitpanel.json" && git push
+bp up
+```
+
+On a laptop, `"source": "."` means the repo's `origin` remote, because the
+server cannot read your disk. `bp up` refuses a commit that is not pushed. For a
+private GitHub repo:
+
+```sh
+bp deploy-key                 # prints the server's key for this app
+# GitHub → the repo → Settings → Deploy keys → Add (read-only)
+```
+
+and set `"deployKey": true` in bitpanel.json; bp then clones over ssh.
+
+Use a token made for you (panel → Activity → Tokens). Agent tokens are for
+agents that run on the server.
+
 ## bitpanel.json
 
 ```json
@@ -43,6 +70,7 @@ bp up                    # makes it live
 | `releases` | Zero-downtime deploys that keep old builds for rollback. |
 | `env` | Values that are safe to commit to git. |
 | `secrets` | Names only. Set each value with `bp env set NAME`. |
+| `deployKey` | `true` to clone a private repo over ssh with the app's own deploy key (`bp deploy-key`). |
 | `databases` | Short names, for example `["main"]`. bp makes the PostgreSQL database `<app>_<name>` and puts its connection string in `DATABASE_URL` (for `main`) or `<NAME>_DATABASE_URL`. |
 | `domains` | Your own hostnames, for example `["shop.example.com"]`. bp adds them and serves them with a certificate when their DNS points here; the plan shows the A record. |
 
@@ -97,6 +125,7 @@ start command, env, secrets or databases.
 | `bp rollback [app] [id]` | Serve the release before the live one, or the one named |
 | `bp remove <app>` | Take an app off the server. Files move to `~/apps/.removed/`; databases stay |
 | `bp whoami` | Who the token acts as |
+| `bp deploy-key [app]` | The server's ssh key for a private repo |
 
 Add `--json` for output that scripts and agents can read. Exit codes: 0 ok,
 1 failed, 2 usage, 3 not approved, 4 blocked, 5 token problem.
