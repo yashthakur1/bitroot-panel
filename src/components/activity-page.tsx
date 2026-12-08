@@ -351,7 +351,9 @@ export default function ActivityPage() {
         <h2 className="text-lg font-medium">Log</h2>
         {entries && entries.length === 0 && <p className="text-sm text-gray-500">No changes recorded yet.</p>}
         {entries && entries.length > 0 && (
-          <ul className="text-sm divide-y divide-gray-200 dark:divide-gray-800">
+          // Its own scroller: the log only grows, and the tokens above it
+          // should not scroll away to read it.
+          <ul className="text-sm divide-y divide-gray-200 dark:divide-gray-800 border border-gray-200 dark:border-gray-800 rounded-lg px-4 max-h-[60vh] overflow-y-auto overscroll-contain">
             {entries.map((e) => (
               <li key={e.id} className="py-2 flex flex-wrap gap-x-3 gap-y-1">
                 <span className="text-gray-500 tabular-nums">{when(e.at)}</span>

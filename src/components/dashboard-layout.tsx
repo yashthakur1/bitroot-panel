@@ -19,15 +19,18 @@ export default function DashboardLayout({
   useEffect(() => setMenuOpen(false), [pathname]);
 
   return (
-    <div className="flex flex-col min-h-screen bg-white dark:bg-gray-900">
+    // Exactly the screen's height, not at least it: with min-h-screen the frame
+    // grew with the page, so the window scrolled and took the sidebar with it.
+    // Now only <main> scrolls; the top bar and sidebar stay put.
+    <div className="flex flex-col h-dvh bg-white dark:bg-gray-900">
       <KeyboardShortcuts />
       {/* Top Navigation Bar */}
       <DashboardNav />
 
       {/* Main Content with Sidebar */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* Sidebar */}
-        <div className="hidden md:block w-64 shrink-0 border-r border-gray-200 dark:border-gray-800 min-h-screen">
+        <div className="hidden md:block w-64 shrink-0 border-r border-gray-200 dark:border-gray-800 h-full overflow-y-auto">
           <SidebarNav />
         </div>
         {menuOpen && (
@@ -45,7 +48,7 @@ export default function DashboardLayout({
         )}
 
         {/* Main Content */}
-        <main className="flex-1 overflow-auto bg-white dark:bg-gray-900">
+        <main className="flex-1 min-w-0 overflow-y-auto bg-white dark:bg-gray-900">
           <div className="container max-w-7xl mx-auto px-4 py-4 md:px-6 md:py-8">
             <button
               className="md:hidden mb-4 inline-flex items-center gap-2 rounded-lg border border-gray-200 dark:border-gray-800 px-3 py-2 text-sm"
