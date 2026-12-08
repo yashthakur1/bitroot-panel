@@ -365,7 +365,7 @@ async function readSecret() {
 async function cmdEnv() {
   const sub = words[1];
   if (sub === 'list' || !sub) {
-    const name = words[2] ?? appName();
+    const name = words[2] ?? opt('--app', null) ?? appNameFromFile();
     const { res, data } = await api('GET', `/api/v1/apps/${encodeURIComponent(name)}/env`);
     if (!res.ok) fail(data.error ?? `HTTP ${res.status}`);
     const lines = data.env.map((e) => `${e.key}${e.secret ? '   (secret)' : ''}`);

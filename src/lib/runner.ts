@@ -1,5 +1,7 @@
 import { execFile, spawn } from 'child_process';
+import { readFileSync } from 'fs';
 import os from 'os';
+import path from 'path';
 
 // Executes a command on the OnePlus server.
 //
@@ -35,10 +37,44 @@ function buildArgv(wrapped: string): string[] {
   return ['sh', '-c', wrapped];
 }
 
-function childEnv(): NodeJS.ProcessEnv {
-  return MODE === 'ssh'
-    ? process.env
-    : { ...process.env, PATH: `${os.homedir()}/bin:${process.env.PATH}` };
+// The panel's own settings that a command may see. The scripts read only
+// these; nothing they run needs a token.
+const SHARED = new Set(['DOMAIN_SUFFIX', 'NEXT_PUBLIC_DOMAIN_SUFFIX', 'TAILNET_HOST', 'NEXT_PUBLIC_TAILNET_HOST', 'NODE_ENV']);
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|_KEY|_KEYS|_AUD)$|^(CF|GARAGE|TEAMLIFE)_/;
+const ENV_FILES = ['.env', '.env.local', '.env.production', '.env.production.local'];
+
+/** Key names in the panel's .env files, read fresh: the panel can rewrite them. */
+export function panelEnvKeys(dir = process.cwd()): Set<string> {
+  const keys = new Set<string>();
+  for (const f of ENV_FILES) {
+    let text = '';
+    try {
+      text = readFileSync(path.join(dir, f), 'utf8');
+    } catch {
+      continue;
+    }
+    for (const m of text.matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)) keys.add(m[1]);
+  }
+  return keys;
+}
+
+/**
+ * The environment for a command the panel runs. Not the panel's own: pm2 copies
+ * the environment of whoever runs `pm2 start` or `pm2 restart --update-env`
+ * into the app, so an app started from here would get the panel's PORT and
+ * every token in its .env. An agent's app could then print them.
+ */
+export function childEnv(base: NodeJS.ProcessEnv = process.env, dir = process.cwd()): NodeJS.ProcessEnv {
+  if (MODE === 'ssh') return base;
+  const own = panelEnvKeys(dir);
+  const env = {} as NodeJS.ProcessEnv;
+  for (const [k, v] of Object.entries(base)) {
+    if (SHARED.has(k)) env[k] = v;
+    else if (k === 'PORT' || own.has(k) || SECRET_NAME.test(k)) continue;
+    else env[k] = v;
+  }
+  env.PATH = `${os.homedir()}/bin:${base.PATH}`;
+  return env;
 }
 
 export function run(command: string, timeoutMs = 30_000): Promise<RunResult> {

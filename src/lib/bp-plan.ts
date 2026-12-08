@@ -110,7 +110,11 @@ export function makePlan(spec: BpSpec, state: AppState, commit: string, actor: s
   if (!state.exists || state.liveCommit !== commit || steps.length) {
     steps.push({
       kind: 'deploy',
-      text: state.liveCommit === commit ? `redeploy ${short(commit)}` : `deploy ${short(state.liveCommit)} → ${short(commit)}`,
+      text: state.liveCommit === commit
+        ? `redeploy ${short(commit)}`
+        : state.liveCommit
+          ? `deploy ${short(state.liveCommit)} → ${short(commit)}`
+          : `deploy ${short(commit)}`,
       commit,
     });
   }
