@@ -247,3 +247,17 @@ test('project settings changes only what is given, and project commit says what 
   out = run(['commit', 'shop']);
   assert.equal(out.stdout.trim(), r.c1);
 });
+
+test('a local source is trusted by git one folder at a time', async () => {
+  const { trustSourceCmd } = await import('../bp-apply');
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'trust-'));
+  const env = { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1' };
+  const cmd = trustSourceCmd('/srv/hetz-coding-projects/my app');
+  for (let i = 0; i < 2; i++) assert.equal(spawnSync('sh', ['-c', cmd], { env }).status, 0);
+  const out = spawnSync('git', ['config', '--global', '--get-all', 'safe.directory'], { env, encoding: 'utf8' }).stdout;
+  assert.deepEqual(out.trim().split('\n'), ['/srv/hetz-coding-projects/my app', '/srv/hetz-coding-projects/my app/.git']);
+});

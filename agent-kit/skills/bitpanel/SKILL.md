@@ -22,7 +22,7 @@ The panel checks every `bp` command, records it, and asks a person when needed.
 
 ## Make a project live
 
-Work in the project folder, `/home/ubuntu/hetz-coding-projects/<name>`.
+Work in the project folder, `~/hetz-coding-projects/<name>`.
 
 ```sh
 bp init                     # writes bitpanel.json; check build and start

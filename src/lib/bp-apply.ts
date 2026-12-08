@@ -6,7 +6,7 @@
 // deploy is worse than an unread log.
 
 import { audit, setAppOwner } from './control';
-import type { BpSpec } from './bp-spec';
+import { isLocalSource, type BpSpec } from './bp-spec';
 import type { Plan, Step } from './bp-plan';
 import { takePendingSecrets } from './bp-state';
 import { restartWithEnv, writeProjectEnv, type EnvChange } from './project-env';
@@ -32,6 +32,15 @@ async function shell(cmd: string, say: (s: string) => void, timeoutMs = 1_800_00
     if (text) say(text);
   }
   return code;
+}
+
+// A local source belongs to the agent's Linux user, and git refuses to read a
+// repository another user owns. Trust exactly this one folder, not every repo.
+export function trustSourceCmd(source: string): string {
+  const dirs = [source, `${source}/.git`];
+  return dirs
+    .map((d) => `{ git config --global --get-all safe.directory | grep -qxF ${shq(d)} || git config --global --add safe.directory ${shq(d)}; }`)
+    .join(' && ');
 }
 
 function settingsEnv(s: { root: string; build: string; start: string }): string {
@@ -71,6 +80,7 @@ export function applyPlan(spec: BpSpec, plan: Plan, who: { actor: string; tokenI
           switch (step.kind) {
             case 'create': {
               const cmd =
+                (isLocalSource(step.source) ? `${trustSourceCmd(step.source)} && ` : '') +
                 `${settingsEnv(settings ?? spec)} GIT_TERMINAL_PROMPT=0 ` +
                 `project clone ${shq(spec.name)} ${shq(step.source)} ${step.port} ${shq(step.branch)}` +
                 (step.public ? '' : ' --no-tunnel');

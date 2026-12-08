@@ -440,6 +440,14 @@ for f in "$APP_DIR"/server-scripts/*; do
 	case "$(basename "$f")" in *.html) continue ;; esac
 	install -m 755 "$f" "$BIN_DIR/$(basename "$f")"
 done
+# bp for every user on this machine, including a coding agent's own Linux user,
+# which cannot read this home folder. Refreshed on every update.
+if sudo -n true 2>/dev/null; then
+	sudo install -d -m 755 /usr/local/lib/bitpanel
+	sudo install -m 644 "$APP_DIR/cli/bp.js" /usr/local/lib/bitpanel/bp.js
+	printf '#!/bin/sh\nexec node /usr/local/lib/bitpanel/bp.js "$@"\n' | sudo tee /usr/local/bin/bp >/dev/null
+	sudo chmod 755 /usr/local/bin/bp
+fi
 [ -f "$HOME/bin/ports.conf" ] || printf '# name=port, one per line. A leading underscore reserves a port\n# without listing it as a service.\n' > "$HOME/bin/ports.conf"
 # Test the file, not the running PATH. Those are different questions, and asking
 # the wrong one loses the line: uninstall strips it from .bashrc, then a

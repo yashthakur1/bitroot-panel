@@ -919,9 +919,14 @@ cmd_remove() {
   pm2 delete "$name" 2>/dev/null || echo "  (not in PM2 or already removed)"
   pm2 save
 
-  # 2. remove tunnel route
-  tunnel_remove_route "$name"
-  restart_cloudflared
+  # 2. remove tunnel route. Restart cloudflared only when there was one: the
+  # restart drops every public site for a moment, and a private app has none.
+  if grep -q "hostname: ${name}.${DOMAIN_SUFFIX}\$" "$CLOUDFLARE_CONFIG" 2>/dev/null; then
+    tunnel_remove_route "$name"
+    restart_cloudflared
+  else
+    echo "  no tunnel route for $name; cloudflared left alone"
+  fi
 
   # 3. deregister port
   deregister_port "$name"
