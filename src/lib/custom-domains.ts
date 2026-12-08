@@ -97,6 +97,12 @@ export function allActiveDomains(): DomainRow[] {
   return (store().prepare('SELECT * FROM site_domains WHERE active = 1').all() as Row[]).map(toDomain);
 }
 
+/** The site a domain is attached to, or null. */
+export function domainSite(domain: string): string | null {
+  const row = store().prepare('SELECT site FROM site_domains WHERE domain = ?').get(domain) as Row | undefined;
+  return row ? String(row.site) : null;
+}
+
 /** Every site that has at least one custom domain attached — what the background watcher polls. */
 export function sitesWithDomains(): string[] {
   const rows = store().prepare('SELECT DISTINCT site FROM site_domains').all() as Row[];

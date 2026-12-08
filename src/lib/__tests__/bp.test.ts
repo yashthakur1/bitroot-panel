@@ -50,7 +50,7 @@ test('the server’s own apps cannot be managed with bp', async () => {
 test('unknown fields, and fields not built yet, are refused by name', async () => {
   const { parseSpec } = await spec();
   assert.throws(() => parseSpec({ ...base, prot: 3000 }, ROOT), /unknown field "prot"/);
-  assert.throws(() => parseSpec({ ...base, databases: { main: 'postgres' } }, ROOT), /databases .* not supported yet/);
+  assert.throws(() => parseSpec({ ...base, databases: { main: 'postgres' } }, ROOT), /databases must be a list/);
   assert.throws(() => parseSpec({ ...base, type: 'static' }, ROOT), /static/);
 });
 
@@ -68,8 +68,15 @@ test('commands and names are checked as the panel checks them', async () => {
 
 // ─── the plan ────────────────────────────────────────────────────────────────
 
-async function state(over: Partial<import('../bp-plan').AppState> = {}) {
+async function state(over: Partial<import('../bp-plan').AppState> = {}): Promise<import('../bp-plan').AppState> {
   return {
+    type: 'service',
+    out: '',
+    pgReady: true,
+    databases: {},
+    domains: [],
+    publicIp: '203.0.113.7',
+    domainTaken: {},
     exists: true,
     owner: 'agent:opencode',
     source: `${ROOT}/shop`,
@@ -192,8 +199,8 @@ function repos() {
 }
 
 /** Runs one function of the project script, with its helpers. */
-function fn(home: string, body: string, env: Record<string, string> = {}) {
-  const s = readFileSync(SCRIPT, 'utf8');
+function fn(home: string, body: string, env: Record<string, string> = {}, script = SCRIPT) {
+  const s = readFileSync(script, 'utf8');
   const pick = (name: string) => {
     const i = s.indexOf(`\n${name}() {`);
     return s.slice(i, s.indexOf('\n}\n', i) + 3);
@@ -260,4 +267,147 @@ test('a local source is trusted by git one folder at a time', async () => {
   for (let i = 0; i < 2; i++) assert.equal(spawnSync('sh', ['-c', cmd], { env }).status, 0);
   const out = spawnSync('git', ['config', '--global', '--get-all', 'safe.directory'], { env, encoding: 'utf8' }).stdout;
   assert.deepEqual(out.trim().split('\n'), ['/srv/hetz-coding-projects/my app', '/srv/hetz-coding-projects/my app/.git']);
+});
+
+// ─── part 2: databases, domains, rollback, remove ────────────────────────────
+
+test('databases: short names become <app>_<name>, main is DATABASE_URL', async () => {
+  const { parseSpec } = await spec();
+  const s = parseSpec({ ...base, name: 'my-shop', databases: ['main', 'cache'] }, ROOT);
+  assert.deepEqual(s.databases, [
+    { name: 'main', db: 'my_shop_main', envKey: 'DATABASE_URL' },
+    { name: 'cache', db: 'my_shop_cache', envKey: 'CACHE_DATABASE_URL' },
+  ]);
+  assert.throws(() => parseSpec({ ...base, databases: ['Main'] }, ROOT), /database name/);
+  assert.throws(() => parseSpec({ ...base, databases: ['toolongname'] }, ROOT), /database name/);
+  assert.throws(() => parseSpec({ ...base, databases: ['main', 'main'] }, ROOT), /twice/);
+  assert.throws(() => parseSpec({ ...base, databases: 'main' }, ROOT), /list/);
+  assert.throws(() => parseSpec({ ...base, databases: ['main'], secrets: ['DATABASE_URL'] }, ROOT), /DATABASE_URL/);
+  assert.throws(() => parseSpec({ ...base, databases: ['main'], env: { DATABASE_URL: 'x' } }, ROOT), /DATABASE_URL/);
+});
+
+test('domains: hostnames only, none under the server\'s own domain', async () => {
+  const { parseSpec } = await spec();
+  const saved = process.env.DOMAIN_SUFFIX;
+  process.env.DOMAIN_SUFFIX = 'bitroot.club';
+  try {
+    assert.deepEqual(parseSpec({ ...base, domains: ['Shop.Example.com', 'shop.example.com'] }, ROOT).domains, ['shop.example.com']);
+    assert.throws(() => parseSpec({ ...base, domains: ['shop.bitroot.club'] }, ROOT), /public/);
+    assert.throws(() => parseSpec({ ...base, domains: ['not a host'] }, ROOT), /hostname/);
+    assert.throws(() => parseSpec({ ...base, domains: [42] }, ROOT), /hostname/);
+  } finally {
+    if (saved === undefined) delete process.env.DOMAIN_SUFFIX;
+    else process.env.DOMAIN_SUFFIX = saved;
+  }
+});
+
+test('plan: a new database is created once, then only linked', async () => {
+  const { parseSpec } = await spec();
+  const { makePlan } = await plan();
+  const s = parseSpec({ ...base, databases: ['main'] }, ROOT);
+  const first = makePlan(s, await state(), C1, 'agent:opencode');
+  assert.deepEqual(first.steps.map((x) => x.kind), ['database', 'deploy']);
+  assert.equal(first.blockers.length, 0);
+  const linked = makePlan(s, await state({ env: { DATABASE_URL: 'postgres://…' }, databases: { shop_main: true } }), C1, 'agent:opencode');
+  assert.equal(linked.steps.length, 0);
+});
+
+test('plan: bp will not take over a database it did not make for the app', async () => {
+  const { parseSpec } = await spec();
+  const { makePlan } = await plan();
+  const s = parseSpec({ ...base, databases: ['main'] }, ROOT);
+  const p = makePlan(s, await state({ databases: { shop_main: true } }), C1, 'agent:opencode');
+  assert.match(p.blockers.join(), /exists already/);
+  assert.ok(!p.steps.some((x) => x.kind === 'database'));
+  const noPg = makePlan(s, await state({ pgReady: false }), C1, 'agent:opencode');
+  assert.match(noPg.blockers.join(), /PostgreSQL is not set up/);
+});
+
+test('plan: new domains come after the deploy, with the DNS record to add', async () => {
+  const { parseSpec } = await spec();
+  const { makePlan } = await plan();
+  const s = parseSpec({ ...base, domains: ['shop.example.com', 'old.example.com'] }, ROOT);
+  const p = makePlan(s, await state({ domains: ['old.example.com'], liveCommit: C2 }), C1, 'agent:opencode');
+  assert.deepEqual(p.steps.map((x) => x.kind), ['deploy', 'domain']);
+  assert.match(p.steps[1].text, /A record shop\.example\.com → 203\.0\.113\.7/);
+  const taken = makePlan(s, await state({ domainTaken: { 'shop.example.com': 'blog' } }), C1, 'agent:opencode');
+  assert.match(taken.blockers.join(), /attached to blog/);
+});
+
+test('releases: parsed newest first; rollback picks the one before live', async () => {
+  const { parseReleases, rollbackTarget } = await import('../bp-ops');
+  const r = parseReleases('20261208T121417Z-ee4ccf6|current\n20261208T120817Z-e2475ca|kept\n20261207T100000Z-1234567|kept\njunk|kept\n');
+  assert.equal(r.length, 3);
+  assert.deepEqual(rollbackTarget(r), { id: '20261208T120817Z-e2475ca' });
+  assert.deepEqual(rollbackTarget(r, '20261207T100000Z-1234567'), { id: '20261207T100000Z-1234567' });
+  assert.match((rollbackTarget(r, '20261208T121417Z-ee4ccf6') as { error: string }).error, /already live/);
+  assert.match((rollbackTarget(r, '20260101T000000Z-abcdef0') as { error: string }).error, /not kept/);
+  assert.match((rollbackTarget(r, '; rm -rf /') as { error: string }).error, /not a release id/);
+  assert.match((rollbackTarget([]) as { error: string }).error, /keeps no releases/);
+  assert.match((rollbackTarget([r[0]]) as { error: string }).error, /no earlier release/);
+});
+
+test('rollback follows the owner rule; remove always needs a person for an agent', async () => {
+  const { rollbackApproval, removeApproval } = await import('../bp-ops');
+  assert.equal(rollbackApproval('shop', 'R', 'agent:opencode', 'agent:opencode'), null);
+  assert.equal(rollbackApproval('shop', 'R', 'boss@x.io', 'agent:opencode'), null);
+  assert.equal(rollbackApproval('shop', 'R', 'agent:opencode', 'boss@x.io')?.target, 'shop@R');
+  assert.equal(removeApproval('shop', 'agent:opencode', 'agent:opencode')?.action, 'bp-remove');
+  assert.equal(removeApproval('shop', 'boss@x.io', 'agent:opencode'), null);
+});
+
+test('static: defaults, and what a static site may not have', async () => {
+  const { parseSpec } = await spec();
+  const site = { name: 'docs', type: 'static', source: `${ROOT}/docs` };
+  const s = parseSpec(site, ROOT);
+  assert.equal(s.type, 'static');
+  assert.equal(s.build, 'npm run build');
+  assert.equal(s.out, 'dist');
+  assert.equal(s.releases, true);
+  assert.equal(parseSpec({ ...site, build: '' }, ROOT).out, '.');
+  assert.equal(parseSpec({ ...site, out: 'build/site' }, ROOT).out, 'build/site');
+  for (const k of ['start', 'root', 'releases', 'env', 'secrets', 'databases']) {
+    assert.throws(() => parseSpec({ ...site, [k]: k === 'env' ? {} : k === 'releases' ? true : k === 'secrets' || k === 'databases' ? [] : 'x' }, ROOT), /static site/, k);
+  }
+  assert.throws(() => parseSpec({ ...site, build: 'rm -rf /' }, ROOT), /npm run/);
+  assert.throws(() => parseSpec({ ...site, out: '../etc' }, ROOT), /output folder/);
+  assert.throws(() => parseSpec({ ...base, out: 'dist' }, ROOT), /static sites only/);
+  assert.throws(() => parseSpec({ ...base, name: 'static' }, ROOT), /part of the server/);
+});
+
+test('static plan: create builds the commit; later a pinned build; type changes are blocked', async () => {
+  const { parseSpec } = await spec();
+  const { makePlan } = await plan();
+  const s = parseSpec({ name: 'docs', type: 'static', source: `${ROOT}/docs` }, ROOT);
+  const created = makePlan(s, await state({ exists: false, type: null, owner: null, source: null, liveCommit: null }), C1, 'agent:opencode');
+  assert.deepEqual(created.steps.map((x) => x.kind), ['create-static']);
+  assert.equal(created.approval, null);
+
+  const live = { type: 'static' as const, source: `${ROOT}/docs`, build: 'npm run build', out: 'dist', releases: true };
+  assert.deepEqual(makePlan(s, await state({ ...live, liveCommit: C1 }), C1, 'agent:opencode').steps, []);
+  const next = makePlan(s, await state({ ...live, liveCommit: C2 }), C1, 'agent:opencode');
+  assert.deepEqual(next.steps.map((x) => x.kind), ['deploy']);
+  const moved = makePlan(s, await state({ ...live, out: 'build', liveCommit: C1 }), C1, 'agent:opencode');
+  assert.deepEqual(moved.steps.map((x) => x.kind), ['static-settings', 'deploy']);
+
+  const asService = makePlan(s, await state({ liveCommit: C1 }), C1, 'agent:opencode');
+  assert.match(asService.blockers.join(), /is a service here/);
+  const theirs = makePlan(s, await state({ ...live, owner: 'boss@x.io', liveCommit: C2 }), C1, 'agent:opencode');
+  assert.equal(theirs.approval?.action, 'bp-up');
+});
+
+test('static-site pins a build to a commit by the same rules as project', () => {
+  const STATIC = path.join(process.cwd(), 'server-scripts', 'static-site');
+  const r = repos();
+  r.commit('two');
+  const c3 = r.commit('three');
+  const two = r.g(r.src, 'rev-parse', 'HEAD~1');
+  let out = fn(r.home, `pull_checkout ${r.app}`, { DEPLOY_REF: two }, STATIC);
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(r.g(r.app, 'rev-parse', 'HEAD'), two);
+  out = fn(r.home, `pull_checkout ${r.app}`, { DEPLOY_REF: r.c1 }, STATIC);
+  assert.match(out.stderr, /past .* rollback/);
+  assert.match(fn(r.home, `pull_checkout ${r.app}`, { DEPLOY_REF: 'x;id' }, STATIC).stderr, /must be a commit hash/);
+  assert.equal(fn(r.home, `pull_checkout ${r.app}`, {}, STATIC).status, 0);
+  assert.equal(r.g(r.app, 'rev-parse', 'HEAD'), c3);
 });

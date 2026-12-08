@@ -37,8 +37,17 @@ bp status                   # check that it is online
 zero-downtime), `env` (values safe for git), `secrets` (names only).
 
 Keep `"public": false` unless the user asks for a public address.
-Databases, domains and static sites are not in bitpanel.json yet. Tell the user
-to set them up in the panel.
+
+More fields:
+
+- `"databases": ["main"]` makes a PostgreSQL database for the app and sets
+  `DATABASE_URL` (other names: `<NAME>_DATABASE_URL`). Do not put that key in
+  `env` or `secrets`. bp never deletes a database.
+- `"domains": ["shop.example.com"]` adds the user's own domain. Only add one the
+  user gave you. Tell the user the DNS A record that `bp up --plan` shows.
+- A static site: `"type": "static"`, `"build": "npm run build"` and `"out": "dist"`
+  (or `"build": ""` and `"out": "."` for plain files). No `start`, `env`,
+  `secrets` or `databases`.
 
 ## Secrets
 
@@ -60,7 +69,12 @@ bp status [app]             # one app, or all apps with their owners
 bp logs [app] --lines 100
 bp history [app]            # who changed what
 bp whoami
+bp releases [app]           # kept releases (needs "releases": true, or a static site)
+bp rollback [app] [id]      # serve the release before the live one
+bp remove <app>             # always waits for a person to approve
 ```
+
+When a deploy breaks a live app, run `bp rollback` first, then fix the code.
 
 Add `--json` when you need to read the result.
 

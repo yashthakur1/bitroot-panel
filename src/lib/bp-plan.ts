@@ -8,6 +8,10 @@ import type { BpSpec } from './bp-spec';
 
 export interface AppState {
   exists: boolean;
+  /** What the existing app is; null when it does not exist. */
+  type: 'service' | 'static' | null;
+  /** static only: the build output folder. */
+  out: string;
   owner: string | null;
   /** The git remote the app deploys from. */
   source: string | null;
@@ -21,14 +25,28 @@ export interface AppState {
   /** Secret values set with bp env set before the app existed. */
   pendingSecrets: string[];
   liveCommit: string | null;
+  /** Whether the panel's PostgreSQL is set up and running. */
+  pgReady: boolean;
+  /** For each database bitpanel.json lists: does it exist already? */
+  databases: Record<string, boolean>;
+  /** Custom domains attached now. */
+  domains: string[];
+  /** Where a domain's A record must point; null when unknown. */
+  publicIp: string | null;
+  /** For each domain bitpanel.json lists that another app has: that app. */
+  domainTaken: Record<string, string>;
 }
 
 export type Step =
   | { kind: 'create'; text: string; source: string; port: number | 'auto'; branch: string; public: boolean }
+  | { kind: 'create-static'; text: string; source: string; port: number | 'auto'; branch: string; public: boolean; commit: string }
+  | { kind: 'static-settings'; text: string; build: string; out: string }
   | { kind: 'settings'; text: string; root: string; build: string; start: string }
   | { kind: 'releases'; text: string; on: boolean }
   | { kind: 'env'; text: string; keys: string[] }
-  | { kind: 'deploy'; text: string; commit: string };
+  | { kind: 'database'; text: string; db: string; envKey: string }
+  | { kind: 'deploy'; text: string; commit: string }
+  | { kind: 'domain'; text: string; domain: string };
 
 export interface Plan {
   app: string;
@@ -63,6 +81,44 @@ export function makePlan(spec: BpSpec, state: AppState, commit: string, actor: s
 
   if (!/^[0-9a-f]{40}$/.test(commit)) blockers.push('the commit must be a full 40-character hash');
 
+  if (state.exists && state.type && state.type !== spec.type) {
+    blockers.push(`${spec.name} is a ${state.type === 'static' ? 'static site' : 'service'} here, not a ${spec.type === 'static' ? 'static site' : 'service'}. Pick another name.`);
+  }
+  if (spec.type === 'static') staticSteps(spec, state, commit, steps, blockers);
+  else serviceSteps(spec, state, commit, steps, blockers);
+
+  // After the deploy, so the app answers by the time a domain points at it.
+  // Domains taken out of bitpanel.json stay: removing one is done in the panel.
+  for (const d of spec.domains.filter((x) => !state.domains.includes(x))) {
+    if (state.domainTaken[d]) {
+      blockers.push(`${d} is attached to ${state.domainTaken[d]}. A person can move it in the panel.`);
+      continue;
+    }
+    steps.push({
+      kind: 'domain',
+      text: `add domain ${d}${state.publicIp ? ` (DNS: A record ${d} → ${state.publicIp})` : ''}`,
+      domain: d,
+    });
+  }
+
+  const hash = createHash('sha256')
+    .update(JSON.stringify({ app: spec.name, steps, commit }))
+    .digest('hex')
+    .slice(0, 12);
+
+  const approval =
+    steps.length && needsApproval(actor, state)
+      ? {
+          action: 'bp-up',
+          target: `${spec.name}@${hash}`,
+          summary: `${actor} wants to change ${spec.name}, owned by ${ownerLabel(state.owner)}: ${steps.map((s) => s.text).join('; ')}`.slice(0, 300),
+        }
+      : null;
+
+  return { app: spec.name, steps, blockers, approval, hash };
+}
+
+function serviceSteps(spec: BpSpec, state: AppState, commit: string, steps: Step[], blockers: string[]): void {
   if (!state.exists) {
     steps.push({
       kind: 'create',
@@ -107,6 +163,25 @@ export function makePlan(spec: BpSpec, state: AppState, commit: string, actor: s
   const missing = spec.secrets.filter((k) => !(k in state.env) && !state.pendingSecrets.includes(k));
   for (const k of missing) blockers.push(`secret ${k} is not set. Run: bp env set ${k}`);
 
+  // A database is made once and then only linked by its env key. bp never drops
+  // one: taking it out of bitpanel.json leaves it, and its data, where it is.
+  const newDbs = spec.databases.filter((d) => !(d.envKey in state.env));
+  for (const d of newDbs) {
+    if (state.databases[d.db]) {
+      blockers.push(
+        `database ${d.db} exists already, but ${spec.name} has no ${d.envKey}. ` +
+          `bp will not take over a database it did not make for this app; set ${d.envKey} with bp env set, or ask a person.`,
+      );
+    } else if (!state.pgReady) {
+      blockers.push('PostgreSQL is not set up on this server. A person can set it up in the panel: Databases.');
+      break;
+    }
+  }
+  const dbSteps: Step[] = newDbs
+    .filter((d) => !state.databases[d.db] && state.pgReady)
+    .map((d) => ({ kind: 'database', text: `create database ${d.db} → ${d.envKey}`, db: d.db, envKey: d.envKey }));
+  steps.push(...dbSteps);
+
   if (!state.exists || state.liveCommit !== commit || steps.length) {
     steps.push({
       kind: 'deploy',
@@ -119,19 +194,41 @@ export function makePlan(spec: BpSpec, state: AppState, commit: string, actor: s
     });
   }
 
-  const hash = createHash('sha256')
-    .update(JSON.stringify({ app: spec.name, steps, commit }))
-    .digest('hex')
-    .slice(0, 12);
+}
 
-  const approval =
-    steps.length && needsApproval(actor, state)
-      ? {
-          action: 'bp-up',
-          target: `${spec.name}@${hash}`,
-          summary: `${actor} wants to change ${spec.name}, owned by ${ownerLabel(state.owner)}: ${steps.map((s) => s.text).join('; ')}`.slice(0, 300),
-        }
-      : null;
-
-  return { app: spec.name, steps, blockers, approval, hash };
+function staticSteps(spec: BpSpec, state: AppState, commit: string, steps: Step[], blockers: string[]): void {
+  if (!state.exists) {
+    // A static site is built when it is created, from exactly this commit.
+    steps.push({
+      kind: 'create-static',
+      text: `create static site ${spec.name} from ${spec.source}${spec.branch ? ` (${spec.branch})` : ''}, build ${spec.build ? `"${spec.build}"` : 'none'}, serve ${spec.out}/ from ${short(commit)}, port ${spec.port}, ${spec.public ? 'public' : 'private (Tailscale only)'}`,
+      source: spec.source,
+      port: spec.port,
+      branch: spec.branch,
+      public: spec.public,
+      commit,
+    });
+    return;
+  }
+  if (state.source !== spec.source) {
+    blockers.push(`${spec.name} builds from ${state.source ?? 'an unknown source'}, not ${spec.source}. Use the same source, or pick another name.`);
+  }
+  if (spec.port !== 'auto' && state.port !== null && state.port !== spec.port) {
+    blockers.push(`${spec.name} is served on port ${state.port}; changing the port is not supported by bp yet. Use "port": "auto" or ${state.port}.`);
+  }
+  if (spec.out === '.' && state.out !== '.') {
+    blockers.push(`changing the output folder of ${spec.name} to "." (no build) is not supported by bp; a person can change it in the panel`);
+  } else if (state.build !== spec.build || state.out !== spec.out) {
+    const parts: string[] = [];
+    if (state.build !== spec.build) parts.push(`build "${state.build}" → "${spec.build}"`);
+    if (state.out !== spec.out) parts.push(`out "${state.out}" → "${spec.out}"`);
+    steps.push({ kind: 'static-settings', text: `settings: ${parts.join(', ')}`, build: spec.build, out: spec.out });
+  }
+  if (state.liveCommit !== commit || steps.length) {
+    steps.push({
+      kind: 'deploy',
+      text: state.liveCommit === commit ? `rebuild ${short(commit)}` : `build and serve ${short(state.liveCommit)} → ${short(commit)}`,
+      commit,
+    });
+  }
 }

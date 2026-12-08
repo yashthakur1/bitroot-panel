@@ -66,7 +66,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ nam
     if (!w.ok) return NextResponse.json({ error: w.output }, { status: 500 });
     if (body.restart === false) return NextResponse.json({ ok: true, restarted: false, keys: changes.map((x) => x.key) });
     const r = await restartWithEnv(name, changes);
-    return NextResponse.json({ ok: r.ok, restarted: true, keys: changes.map((x) => x.key), missing: r.missing });
+    return NextResponse.json({ ok: r.ok, restarted: true, keys: changes.map((x) => x.key), missing: r.missing, lingering: r.lingering });
   } catch (e) {
     return bpFail(e);
   }

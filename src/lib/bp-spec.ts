@@ -10,8 +10,10 @@
 
 import { NAME_RE } from './control';
 import { assertBranch } from './github';
+import { assertOutDir } from './static-config';
 import {
   assertCommand,
+  assertHostname,
   assertEnvKey,
   assertEnvValue,
   assertRepo,
@@ -21,7 +23,10 @@ import {
 
 export interface BpSpec {
   name: string;
-  type: 'service';
+  /** service: a process on a port. static: built files served by nginx. */
+  type: 'service' | 'static';
+  /** static only: the build output folder inside the repo. */
+  out: string;
   /** A git URL, or an absolute path to a local repo (bp resolves "."). */
   source: string;
   branch: string;
@@ -35,25 +40,61 @@ export interface BpSpec {
   releases: boolean;
   env: Record<string, string>;
   secrets: string[];
+  /** PostgreSQL databases the app needs: one entry per database. */
+  databases: BpDatabase[];
+  /** Custom domains, served through Traefik with a certificate. */
+  domains: string[];
+}
+
+export interface BpDatabase {
+  /** The short name in bitpanel.json. */
+  name: string;
+  /** The real database: <app>_<name>, dashes as underscores. */
+  db: string;
+  /** The env key that gets the connection string. */
+  envKey: string;
+}
+
+const DB_SHORT = /^[a-z][a-z0-9_]{0,7}$/;
+const MAX_DATABASES = 5;
+const MAX_DOMAINS = 10;
+
+/** "main" → DATABASE_URL; "cache" → CACHE_DATABASE_URL. Stable when more are added. */
+export function databaseFor(app: string, name: string): BpDatabase {
+  return {
+    name,
+    db: `${app.replace(/-/g, '_')}_${name}`,
+    envKey: name === 'main' ? 'DATABASE_URL' : `${name.toUpperCase()}_DATABASE_URL`,
+  };
 }
 
 const KNOWN = new Set([
-  '$schema', 'name', 'type', 'source', 'branch', 'root', 'build', 'start',
+  '$schema', 'name', 'type', 'source', 'branch', 'root', 'build', 'start', 'out',
   'port', 'public', 'releases', 'env', 'secrets', 'databases', 'domains',
 ]);
 
-// Part of the design, not built yet. Refused by name, so a file that uses them
-// fails loudly rather than going live without its database.
-const LATER: Record<string, string> = {
-  databases: 'databases in bitpanel.json are not supported yet; create one in the panel for now',
-  domains: 'domains in bitpanel.json are not supported yet; add them in the panel for now',
-};
+// Part of the design, not built yet. Refused by name, so a file that uses one
+// fails loudly rather than going live without it. Empty since part 2.
+const LATER: Record<string, string> = {};
 
 // Daemons the panel installs and runs; the same list as SYSTEM_APPS in the
 // projects route, plus the panels themselves.
 export const RESERVED = new Set([
   'cloudflared', 'deploy-webhook', 'bitroot-panel', 'bitroot-panel-enterprise', 'nginx', 'pocketbase', 'garage', 'postgres',
+  // ~/apps/static holds every static site; an app by that name would shadow it.
+  'static', 'postgres-backup', 'pm2-logrotate',
 ]);
+
+// What a static site may not have: it is files, not a process.
+const NOT_STATIC: Record<string, string> = {
+  start: 'a static site has no start command',
+  root: 'a static site has no root; use "out" for the build output folder',
+  releases: 'a static site always keeps releases',
+  env: 'a static site has no environment; build-time values go in the repo',
+  secrets: 'a static site has no secrets',
+  databases: 'a static site has no databases',
+};
+const STATIC_BUILD = /^(npm run [A-Za-z0-9][A-Za-z0-9:._-]{0,39})?$/;
 
 function obj(v: unknown, what: string): Record<string, unknown> {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ValidationError(`${what} must be an object`);
@@ -95,8 +136,12 @@ export function parseSpec(input: unknown, projectsRoot: string): BpSpec {
   }
   if (RESERVED.has(o.name)) throw new ValidationError(`${o.name} is part of the server itself; bp cannot manage it`);
   const type = o.type ?? 'service';
-  if (type === 'static') throw new ValidationError('type "static" is not supported by bp yet; use the panel for static sites');
-  if (type !== 'service') throw new ValidationError('type must be "service"');
+  if (type !== 'service' && type !== 'static') throw new ValidationError('type must be "service" or "static"');
+  if (type === 'static') {
+    for (const k of Object.keys(NOT_STATIC)) if (o[k] !== undefined) throw new ValidationError(NOT_STATIC[k]);
+  } else if (o.out !== undefined) {
+    throw new ValidationError('"out" is for static sites only');
+  }
 
   if (typeof o.source !== 'string' || !o.source) throw new ValidationError('source is required');
   const source = isLocalSource(o.source) ? assertLocalSource(o.source, projectsRoot) : assertRepo(o.source);
@@ -124,9 +169,67 @@ export function parseSpec(input: unknown, projectsRoot: string): BpSpec {
     }
   }
 
+  const databases: BpDatabase[] = [];
+  if (o.databases !== undefined) {
+    if (!Array.isArray(o.databases)) throw new ValidationError('databases must be a list of short names, for example ["main"]');
+    if (o.databases.length > MAX_DATABASES) throw new ValidationError(`at most ${MAX_DATABASES} databases per app`);
+    for (const d of o.databases) {
+      if (typeof d !== 'string' || !DB_SHORT.test(d)) {
+        throw new ValidationError('a database name is 1 to 8 lowercase letters, digits or underscores, starting with a letter');
+      }
+      if (databases.some((x) => x.name === d)) throw new ValidationError(`database ${d} is listed twice`);
+      const db = databaseFor(o.name, d);
+      if (db.envKey in env || secrets.includes(db.envKey)) {
+        throw new ValidationError(`${db.envKey} is set by the database "${d}"; remove it from env and secrets`);
+      }
+      databases.push(db);
+    }
+  }
+
+  const domains: string[] = [];
+  if (o.domains !== undefined) {
+    if (!Array.isArray(o.domains)) throw new ValidationError('domains must be a list of hostnames');
+    if (o.domains.length > MAX_DOMAINS) throw new ValidationError(`at most ${MAX_DOMAINS} domains per app`);
+    const suffix = (process.env.DOMAIN_SUFFIX ?? '').toLowerCase();
+    for (const d of o.domains) {
+      const h = typeof d === 'string' ? assertHostname(d) : '';
+      if (!h) throw new ValidationError('a domain must be a hostname, for example shop.example.com');
+      if (suffix && (h === suffix || h.endsWith(`.${suffix}`))) {
+        throw new ValidationError(`${h} is under this server's own domain; use "public": true for ${o.name}.${suffix}`);
+      }
+      if (!domains.includes(h)) domains.push(h);
+    }
+  }
+
+  if (type === 'static') {
+    const build = o.build === undefined ? 'npm run build' : typeof o.build === 'string' ? o.build.trim() : null;
+    if (build === null || !STATIC_BUILD.test(build)) {
+      throw new ValidationError('a static site builds with "npm run <script>", or "" for no build');
+    }
+    return {
+      name: o.name,
+      type: 'static',
+      // "." publishes the repo itself (no build); static-site drops dotfiles from it.
+      out: (o.out ?? (build ? 'dist' : '.')) === '.' ? '.' : assertOutDir(o.out ?? 'dist'),
+      source,
+      branch: o.branch === undefined || o.branch === '' ? '' : assertBranch(o.branch),
+      root: '',
+      build,
+      start: '',
+      port,
+      public: bool(o.public, 'public', false),
+      releases: true,
+      env: {},
+      secrets: [],
+      databases: [],
+      domains,
+    };
+  }
+
   return {
     name: o.name,
     type: 'service',
+    out: '',
     source,
     branch: o.branch === undefined || o.branch === '' ? '' : assertBranch(o.branch),
     root: assertRootDir(o.root),
@@ -137,5 +240,7 @@ export function parseSpec(input: unknown, projectsRoot: string): BpSpec {
     releases: bool(o.releases, 'releases', false),
     env,
     secrets,
+    databases,
+    domains,
   };
 }

@@ -6,6 +6,10 @@
 // deploy is worse than an unread log.
 
 import { audit, setAppOwner } from './control';
+import { addDomain, syncSite } from './custom-domains';
+import { createDatabase } from './postgres';
+import { updateStaticConfig } from './static-config';
+import { portForService } from './routes';
 import { isLocalSource, type BpSpec } from './bp-spec';
 import type { Plan, Step } from './bp-plan';
 import { takePendingSecrets } from './bp-state';
@@ -72,6 +76,7 @@ export function applyPlan(spec: BpSpec, plan: Plan, who: { actor: string; tokenI
       // Values to put in the running process at the end, so a changed env
       // takes effect even for apps that only read their environment.
       const envChanges: EnvChange[] = [];
+      let addedDomains = false;
       const settings = plan.steps.find((s): s is Extract<Step, { kind: 'settings' }> => s.kind === 'settings');
 
       try {
@@ -98,6 +103,27 @@ export function applyPlan(spec: BpSpec, plan: Plan, who: { actor: string; tokenI
               }
               break;
             }
+            case 'create-static': {
+              const cmd =
+                (isLocalSource(step.source) ? `${trustSourceCmd(step.source)} && ` : '') +
+                `DEPLOY_REF=${step.commit} BUILD_CMD=${shq(spec.build)} OUT_DIR=${shq(spec.out)} GIT_TERMINAL_PROMPT=0 ` +
+                `static-site create ${shq(spec.name)} ${step.port} ${shq(step.source)} ${shq(step.branch)}` +
+                (step.public ? '' : ' --no-tunnel');
+              if ((await shell(cmd, say, 1_800_000)) !== 0) {
+                log('BP-FAIL', 'create static site failed');
+                return done(false);
+              }
+              setAppOwner(spec.name, who.actor, who.actor);
+              break;
+            }
+            case 'static-settings': {
+              await updateStaticConfig(spec.name, {
+                buildScript: step.build.replace(/^npm run /, ''),
+                outDir: step.out,
+              });
+              say(`  saved; the build below uses them\n`);
+              break;
+            }
             case 'settings': {
               // On a new app the settings went in with the create step.
               if (plan.steps.some((s) => s.kind === 'create')) break;
@@ -116,8 +142,29 @@ export function applyPlan(spec: BpSpec, plan: Plan, who: { actor: string; tokenI
               envChanges.push(...changes);
               break;
             }
+            case 'database': {
+              // The connection string goes straight into .env; it is never printed.
+              const url = await createDatabase(step.db);
+              const w = await writeProjectEnv(spec.name, [{ key: step.envKey, value: url }]);
+              if (!w.ok) {
+                say(`  database ${step.db} was created, but ${step.envKey} could not be written: ${w.output}\n`);
+                log('BP-FAIL', `database ${step.db}: env not written`);
+                return done(false);
+              }
+              say(`  created ${step.db}; ${step.envKey} is in .env\n`);
+              log('BP-DB', `created database ${step.db} for ${spec.name}`);
+              envChanges.push({ key: step.envKey, value: url });
+              break;
+            }
+            case 'domain': {
+              addDomain(spec.name, { domain: step.domain }, who.actor);
+              log('BP-DOMAIN', `added ${step.domain} to ${spec.name}`);
+              addedDomains = true;
+              break;
+            }
             case 'deploy': {
-              if ((await shell(`DEPLOY_REF=${step.commit} GIT_TERMINAL_PROMPT=0 project deploy ${shq(spec.name)}`, say)) !== 0) {
+              const tool = spec.type === 'static' ? 'static-site' : 'project';
+              if ((await shell(`DEPLOY_REF=${step.commit} GIT_TERMINAL_PROMPT=0 ${tool} deploy ${shq(spec.name)}`, say)) !== 0) {
                 log('BP-FAIL', `deploy ${step.commit.slice(0, 7)} failed`);
                 return done(false);
               }
@@ -131,6 +178,22 @@ export function applyPlan(spec: BpSpec, plan: Plan, who: { actor: string; tokenI
           const r = await restartWithEnv(spec.name, envChanges);
           if (r.missing.length) {
             say(`  not in the running process: ${r.missing.join(', ')} (fine if the app reads .env itself)\n`);
+          }
+        }
+        if (addedDomains) {
+          say(`\n▸ route the domains\n`);
+          const port = await portForService(spec.name);
+          if (!port) {
+            say(`  ${spec.name} has no port registered; the panel routes its domains when it has one\n`);
+          } else {
+            const r = await syncSite(spec.name, port);
+            for (const d of r.domains) {
+              say(
+                d.dns === 'valid'
+                  ? `  ${d.domain}: DNS is right, served here${r.certified ? ' with a certificate' : '; the certificate follows in a minute'}\n`
+                  : `  ${d.domain}: waiting for DNS${d.record ? ` (A record ${d.record.name} → ${d.record.value})` : ''}. The panel checks every 5 minutes.\n`,
+              );
+            }
           }
         }
         log('BP-UP', plan.steps.map((s) => s.text).join('; '));

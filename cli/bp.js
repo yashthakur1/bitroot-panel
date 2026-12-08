@@ -325,12 +325,17 @@ async function cmdStatus() {
   const p = data.process;
   out(
     [
-      `${name}: ${p ? p.status : 'not running'}${p ? `, ${p.memoryMb} MB, ${p.restarts} restarts` : ''}`,
+      data.type === 'static'
+        ? `${name}: static site, served by nginx`
+        : `${name}: ${p ? p.status : 'not running'}${p ? `, ${p.memoryMb} MB, ${p.restarts} restarts` : ''}`,
       `owner:   ${data.owner ?? 'nobody recorded (made before bp)'}`,
       `commit:  ${data.commit ? data.commit.slice(0, 7) : 'unknown'}`,
       `port:    ${data.port ?? '-'}    releases: ${data.releases ? 'on' : 'off'}`,
       `source:  ${data.source ?? '-'}`,
-      `env:     ${data.env.map((e) => e.key).join(', ') || '(none)'}`,
+      ...(data.type === 'static' ? [] : [`env:     ${data.env.map((e) => e.key).join(', ') || '(none)'}`]),
+      ...(data.domains?.length
+        ? [`domains: ${data.domains.map((d) => `${d.domain}${d.active ? '' : ' (waiting for DNS)'}`).join(', ')}`]
+        : []),
     ].join('\n'),
     data,
   );
@@ -396,7 +401,7 @@ async function cmdEnv() {
     }
     if (!res.ok) fail(data.error ?? `HTTP ${res.status}`, null, res.status === 400 ? USAGE : FAIL);
     if (data.pending) out(`✓ ${data.keys.join(', ')} saved; it goes into ${name} when bp up creates it`, data);
-    else out(`✓ ${sub === 'set' ? 'set' : 'removed'} ${data.keys.join(', ')} on ${name}${data.restarted ? ', restarted' : ''}${data.missing?.length ? `\n  not in the running process: ${data.missing.join(', ')}` : ''}`, data);
+    else out(`✓ ${sub === 'set' ? 'set' : 'removed'} ${data.keys.join(', ')} on ${name}${data.restarted ? ', restarted' : ''}${data.missing?.length ? `\n  not in the running process: ${data.missing.join(', ')}` : ''}${data.lingering?.length ? `\n  still in the running process: ${data.lingering.join(', ')}` : ''}`, data);
     return;
   }
 }
@@ -431,6 +436,59 @@ async function cmdAdopt() {
   out(`✓ ${name} is now owned by ${owner}`, data);
 }
 
+async function cmdReleases() {
+  const name = appName();
+  const { res, data } = await api('GET', `/api/v1/apps/${encodeURIComponent(name)}/releases`);
+  if (!res.ok) fail(data.error ?? `HTTP ${res.status}`);
+  if (!data.releases.length) fail(`${name} keeps no releases`, 'set "releases": true in bitpanel.json, then bp up', FAIL, data);
+  out(data.releases.map((r) => `${r.id}${r.current ? '   live' : ''}`).join('\n'), data);
+}
+
+// bp rollback [app] [release]: the release before the live one, unless named.
+async function cmdRollback() {
+  const name = words[1] && !/^[0-9]{8}T/.test(words[1]) ? words[1] : appNameFromFile();
+  const release = words.find((w, i) => i > 0 && /^[0-9]{8}T[0-9]{6}Z-[0-9a-f]+$/.test(w));
+  const path = `/api/v1/apps/${encodeURIComponent(name)}/rollback`;
+  let approval;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { res, data } = await api('POST', path, { release, approval }, { raw: true });
+    if (!data) {
+      const code = await stream(res);
+      if (code === 0) {
+        out(null, { ok: true, app: name });
+        process.exit(OK);
+      }
+      fail(`rollback of ${name} did not finish`, `read the output above, then: bp status ${name}`, FAIL);
+    }
+    if (res.status === 409) fail(data.error, 'see: bp releases ' + name, BLOCKED, data);
+    if (res.status === 428 && !approval) {
+      approval = await getApproval(data.approval);
+      continue;
+    }
+    fail(data.error ?? `HTTP ${res.status}`, null, FAIL, data);
+  }
+  fail('the releases changed while waiting for approval', 'run bp rollback again', FAIL);
+}
+
+// bp remove <app>: the app must be named; it is never taken from bitpanel.json.
+async function cmdRemove() {
+  const name = words[1];
+  if (!name) fail('bp remove needs the app name', 'run: bp remove <app>', USAGE);
+  const path = `/api/v1/apps/${encodeURIComponent(name)}`;
+  let approval;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { res, data } = await api('DELETE', path, { approval });
+    if (res.status === 428 && !approval) {
+      approval = await getApproval(data.approval);
+      continue;
+    }
+    if (!res.ok) fail(data.error ?? `HTTP ${res.status}`, null, res.status === 404 ? BLOCKED : FAIL, data);
+    out(`✓ removed ${name}. Kept: ${data.kept.join(', ')}`, data);
+    return;
+  }
+  fail('could not remove ' + name, null, FAIL);
+}
+
 const HELP = `bp — make apps live on this BitPanel server
 
   bp login                    save a token (read from stdin, not shown)
@@ -444,6 +502,9 @@ const HELP = `bp — make apps live on this BitPanel server
   bp env set KEY              value from stdin:  echo "v" | bp env set KEY
   bp env unset KEY...
   bp history [app]            who changed what
+  bp releases [app]           kept releases, newest first
+  bp rollback [app] [id]      serve the release before the live one, or the one named
+  bp remove <app>             take an app off the server (files and databases are kept)
   bp adopt <app> <owner>      (people only) set who owns an app
 
   --json   output for scripts and agents     --dir D   project folder
@@ -458,6 +519,9 @@ const commands = {
   logs: cmdLogs,
   env: cmdEnv,
   history: cmdHistory,
+  releases: cmdReleases,
+  rollback: cmdRollback,
+  remove: cmdRemove,
   adopt: cmdAdopt,
 };
 

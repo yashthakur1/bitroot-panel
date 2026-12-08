@@ -57,31 +57,44 @@ export async function writeProjectEnv(name: string, changes: EnvChange[]): Promi
 export async function restartWithEnv(
   name: string,
   changes: EnvChange[],
-): Promise<{ ok: boolean; output: string; applied: string[]; missing: string[] }> {
+): Promise<{ ok: boolean; output: string; applied: string[]; missing: string[]; lingering: string[] }> {
   // pm2 --update-env copies the environment of the pm2 CLI process into the app,
   // so the values have to be in *this* command's shell. They arrive on stdin as
   // `export K='v'` lines quoted with shq, which sh parses literally: no glob, no
   // `$` expansion, and newlines survive.
-  const exports = changes
-    .filter((c) => c.value !== null)
-    .map((c) => `export ${c.key}=${shq(c.value as string)}`)
-    .join('\n');
+  //
+  // --update-env only adds and changes: a removed key would stay in the process.
+  // So when a key goes, the app starts again from nothing with the whole .env
+  // as it is now (`project respawn`), and the probe checks the key is gone.
+  const removing = changes.some((c) => c.value === null);
+  const values = removing
+    ? Object.entries(await readProjectEnvVars(name)).map(([key, value]) => ({ key, value }))
+    : changes.filter((c): c is { key: string; value: string } => c.value !== null);
+  const exports = values.map((c) => `export ${c.key}=${shq(c.value)}`).join('\n');
 
-  const restart = await runWithInput(`eval "$(cat)"; pm2 restart ${shq(name)} --update-env`, exports, 90_000);
+  const restart = await runWithInput(
+    removing ? `eval "$(cat)"; project respawn ${shq(name)}` : `eval "$(cat)"; pm2 restart ${shq(name)} --update-env`,
+    exports,
+    removing ? 600_000 : 90_000,
+  );
 
   // Only key NAMES are read back: printing values would put them in this
   // process's output and, from there, into logs.
   const keys = changes.filter((c) => c.value !== null).map((c) => c.key);
+  const gone = changes.filter((c) => c.value === null).map((c) => c.key);
   const probe = await run(
     `pm2 jlist 2>/dev/null | node -e '` +
       `let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{` +
       `try{const a=JSON.parse(s).find(x=>x.name===process.argv[1]);` +
       `const e=(a&&a.pm2_env)||{};` +
       `console.log(process.argv.slice(2).filter(k=>e[k]!==undefined).join(","))}` +
-      `catch(err){console.log("")}})' ${shq(name)} ${keys.map(shq).join(' ')}`,
+      `catch(err){console.log("")}})' ${shq(name)} ${[...keys, ...gone].map(shq).join(' ')}`,
     30_000,
   );
-  const applied = probe.output.split(',').filter(Boolean);
+  const present = probe.output.trim().split(',').filter(Boolean);
+  const applied = present.filter((k) => keys.includes(k));
   const missing = keys.filter((k) => !applied.includes(k));
-  return { ok: restart.ok && missing.length === 0, output: restart.output, applied, missing };
+  /** Removed from .env but still in the running process. */
+  const lingering = gone.filter((k) => present.includes(k));
+  return { ok: restart.ok && missing.length === 0 && lingering.length === 0, output: restart.output, applied, missing, lingering };
 }

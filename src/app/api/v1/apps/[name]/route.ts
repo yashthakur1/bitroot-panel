@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server';
-import { bpFail, requireCaller } from '@/lib/bp-http';
-import { readAppState } from '@/lib/bp-state';
+import { approvalRequired, bpFail, requireCaller, spendApproval } from '@/lib/bp-http';
+import { removeApproval } from '@/lib/bp-ops';
+import { RESERVED } from '@/lib/bp-spec';
+import { audit, ControlError, forgetAppOwner } from '@/lib/control';
+import { listDomains, removeDomain, syncSite } from '@/lib/custom-domains';
+import { readAppState, toolFor } from '@/lib/bp-state';
 import { looksSecret } from '@/lib/env';
 import { parsePm2Json } from '@/lib/ports';
 import { run } from '@/lib/runner';
-import { assertName } from '@/lib/validate';
+import { assertName, shq } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,12 +24,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ name: s
     return NextResponse.json({
       name,
       exists: s.exists,
+      type: s.type,
       owner: s.owner,
       source: s.source,
       port: s.port,
       releases: s.releases,
       commit: s.liveCommit,
-      settings: { root: s.root, build: s.build, start: s.start },
+      settings: { root: s.root, build: s.build, start: s.start, out: s.out },
+      domains: listDomains(name).map((d) => ({ domain: d.domain, active: d.active })),
       env: Object.keys(s.env).map((key) => ({ key, secret: looksSecret(key) })),
       process: p
         ? {
@@ -36,6 +42,53 @@ export async function GET(_req: Request, { params }: { params: Promise<{ name: s
           }
         : null,
     });
+  } catch (e) {
+    return bpFail(e);
+  }
+}
+
+// bp remove: stop the app and take it off the server: pm2, port, tunnel route,
+// custom domains and its owner record. Files, releases and databases are kept,
+// so a mistake can be undone by hand. An agent always needs a person for this.
+export async function DELETE(req: Request, { params }: { params: Promise<{ name: string }> }) {
+  try {
+    const c = await requireCaller();
+    const name = assertName((await params).name);
+    if (RESERVED.has(name)) throw new ControlError(`${name} is part of the server itself; bp cannot manage it`);
+    const body = await req.json().catch(() => ({}));
+    const s = await readAppState(name);
+    if (!s.exists) return NextResponse.json({ error: `no app called ${name}` }, { status: 404 });
+
+    const approval = removeApproval(name, c.actor, s.owner);
+    if (approval && !spendApproval(body.approval, c, approval.action, approval.target)) {
+      return approvalRequired(approval);
+    }
+
+    const tool = await toolFor(name);
+    const r = await run(`${tool} remove ${shq(name)} 2>&1`, 120_000);
+    // Kept, but out of the way: bp tells an app exists by its folder, so a
+    // folder left in place would keep the app "alive" and block its name.
+    const kept = r.ok
+      ? await run(
+          `n=${shq(name)}; k="$HOME/apps/.removed/$n-$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$k" && ` +
+            (tool === 'static-site'
+              ? `{ [ ! -d "$HOME/apps/static/$n" ] || mv "$HOME/apps/static/$n" "$k/site"; }`
+              : `{ [ ! -d "$HOME/apps/$n" ] || mv "$HOME/apps/$n" "$k/app"; } && ` +
+                `{ [ ! -d "$HOME/apps/.releases/$n" ] || mv "$HOME/apps/.releases/$n" "$k/releases"; } && ` +
+                `{ [ ! -f "$HOME/.config/bitroot-panel/projects/$n.conf" ] || mv "$HOME/.config/bitroot-panel/projects/$n.conf" "$k/"; }`) +
+            ` && echo "$k"`,
+          60_000,
+        )
+      : null;
+    for (const d of listDomains(name)) removeDomain(name, d.domain);
+    await syncSite(name, 0); // no domains left: drops the Traefik route file
+    forgetAppOwner(name);
+    audit({ actor: c.actor, tokenId: c.tokenId, method: 'BP-REMOVE', path: `bp ${name}`, detail: r.ok ? 'removed' : 'remove failed', ip: null });
+    const where = kept?.ok ? kept.output.trim().split('\n').pop() : null;
+    return NextResponse.json(
+      { ok: r.ok, output: r.output, kept: [where ? `files in ${where}` : 'files in ~/apps', 'databases'] },
+      { status: r.ok ? 200 : 500 },
+    );
   } catch (e) {
     return bpFail(e);
   }

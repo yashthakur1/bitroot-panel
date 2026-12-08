@@ -193,6 +193,30 @@ prune_releases() {
     done
 }
 
+# DEPLOY_REF pins a deploy to one commit (bp sends the commit it planned), the
+# same rules as `project`: fast-forward to exactly that commit or stop.
+pull_checkout() {
+  local dir="$1" want head
+  if [ -z "${DEPLOY_REF:-}" ]; then
+    (cd "$dir" && git pull --ff-only) || die "git pull failed (diverged? uncommitted changes?)"
+    return
+  fi
+  printf '%s' "$DEPLOY_REF" | grep -Eq '^[0-9a-f]{7,40}$' || die "DEPLOY_REF must be a commit hash"
+  (cd "$dir" && git fetch --quiet origin) || die "git fetch failed"
+  want=$(git -C "$dir" rev-parse --verify --quiet "${DEPLOY_REF}^{commit}") \
+    || die "commit $DEPLOY_REF is not in the source repo — commit and push it first"
+  (cd "$dir" && git merge --ff-only --quiet "$want") \
+    || die "cannot fast-forward to $DEPLOY_REF (diverged? uncommitted changes on the server?)"
+  head=$(git -C "$dir" rev-parse HEAD)
+  [ "$head" = "$want" ] || die "the server is already on $(git -C "$dir" rev-parse --short=7 HEAD), past $DEPLOY_REF — use rollback to go back"
+}
+
+next_free_port() {
+  local port="${1:-3700}"
+  while grep -q "=${port}$" "$PORTS_CONF" 2>/dev/null; do port=$((port + 1)); done
+  echo "$port"
+}
+
 cmd_releases() {
   local name="$1" dir="$SITES_DIR/$1" live r
   [ -d "$dir" ] || die "no static site named '$name'"
@@ -217,6 +241,7 @@ cmd_create() {
   [ -n "$name" ] && [ -n "$port" ] && [ -n "$repo" ] || die "usage: static-site create <name> <port> <repo> [branch]"
   local dir="$SITES_DIR/$name"
   [ -d "$dir" ] && die "static site '$name' already exists"
+  [ "$port" = auto ] && port=$(next_free_port 3700)
 
   echo "=== creating static site $name ==="
   mkdir -p "$dir"
@@ -233,6 +258,7 @@ cmd_create() {
   GIT_SSH_COMMAND="${ssh_cmd:-${GIT_SSH_COMMAND:-ssh}}" \
     git clone --progress ${branch:+-b "$branch"} "$repo" "$dir/src"
   [ -n "$ssh_cmd" ] && git -C "$dir/src" config core.sshCommand "$ssh_cmd"
+  [ -z "${DEPLOY_REF:-}" ] || pull_checkout "$dir/src"
 
   build_site "$name" "$dir"
   register_port "$name" "$port"
@@ -259,7 +285,8 @@ cmd_deploy() {
   echo "=== deploying $name ==="
   # Before the pull, while HEAD is still the commit the live build came from.
   adopt_legacy_public "$dir"
-  (cd "$dir/src" && git pull --ff-only) || die "git pull failed (diverged? uncommitted changes?)"
+  echo "  pulling ${DEPLOY_REF:-latest}..."
+  pull_checkout "$dir/src"
   build_site "$name" "$dir"
 
   # Re-assert the serving config every time. A create that failed part-way
@@ -280,7 +307,12 @@ cmd_remove() {
   echo "=== removing $name ==="
   rm -f "$NGINX_SITES/$name.conf"
   reload_nginx
-  tunnel-remove "$name" >/dev/null 2>&1 && { pkill -HUP -x cloudflared 2>/dev/null || true; }
+  # Restart cloudflared only for a real route: it drops every public site for a moment.
+  if grep -q "hostname: ${name}.${DOMAIN_SUFFIX}\$" "$HOME/.cloudflared/config.yml" 2>/dev/null; then
+    tunnel-remove "$name" >/dev/null 2>&1 && { pkill -HUP -x cloudflared 2>/dev/null || true; }
+  else
+    echo "  no tunnel route for $name; cloudflared left alone"
+  fi
   sed -i "/^${name}=/d" "$PORTS_CONF" 2>/dev/null || true
   echo "  NOTE: files at $dir were NOT deleted"
   echo "removed: $name"

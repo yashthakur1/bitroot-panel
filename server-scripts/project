@@ -1102,6 +1102,26 @@ cmd_restart() {
   pm2 restart "$name"
 }
 
+cmd_respawn() {
+  # project respawn <name>   start the app again from nothing, with its .env as it
+  # is now. `pm2 restart --update-env` only adds and changes variables: a key
+  # removed from .env stays in the running process until the process is new.
+  local name="$1" live
+  require_name "$name"
+  load_conf "$name"
+  if [ "${RELEASES:-}" = 1 ]; then
+    live=$(current_release_id "$name")
+    [ -n "$live" ] || die "$name has no live release"
+    echo "=== starting $name again from $live ==="
+    activate_release "$name" "$live"
+  else
+    pm2 delete "$name" >/dev/null 2>&1 || true
+    pm2 start "$ECOSYSTEM" --only "$name" >/dev/null
+    echo "  $name started again"
+  fi
+  pm2 save >/dev/null
+}
+
 cmd_logs() {
   local name="$1"
   require_name "$name"
@@ -1191,6 +1211,7 @@ case "$COMMAND" in
   settings) cmd_settings "$@" ;;
   commit)   cmd_commit "$@" ;;
   remove)   cmd_remove "$@" ;;
+  respawn)  cmd_respawn "$@" ;;
   start)    cmd_start "$@" ;;
   stop)     cmd_stop "$@" ;;
   restart)  cmd_restart "$@" ;;

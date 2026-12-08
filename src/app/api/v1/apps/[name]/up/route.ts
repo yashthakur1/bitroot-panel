@@ -17,7 +17,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ nam
     const body = await req.json();
     const spec = parseSpec(body.spec, projectsRoot());
     if (spec.name !== (await params).name) throw new ControlError('the name in the path and in bitpanel.json differ');
-    const plan = makePlan(spec, await readAppState(spec.name), String(body.commit ?? ''), c.actor);
+    const plan = makePlan(spec, await readAppState(spec.name, spec), String(body.commit ?? ''), c.actor);
 
     if (plan.blockers.length) {
       return NextResponse.json({ error: plan.blockers.join('\n'), plan }, { status: 409 });
