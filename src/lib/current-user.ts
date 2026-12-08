@@ -7,7 +7,8 @@
 // who was asking.
 
 import { headers } from 'next/headers';
-import { IDENTITY_HEADER } from '@/middleware';
+import { IDENTITY_HEADER, TOKEN_HEADER } from '@/middleware';
+import { isAgent } from './control';
 import { getUser, storeInUse, type Role, type User } from './users';
 
 export async function currentEmail(): Promise<string | null> {
@@ -18,6 +19,29 @@ export async function currentEmail(): Promise<string | null> {
 export async function currentUser(): Promise<User | null> {
   const email = await currentEmail();
   return email ? getUser(email) : null;
+}
+
+/** Who is asking, and through which token if any. */
+export async function caller(): Promise<{ actor: string; tokenId: string | null; agent: boolean } | null> {
+  const h = await headers();
+  const actor = h.get(IDENTITY_HEADER);
+  if (!actor) return null;
+  return { actor, tokenId: h.get(TOKEN_HEADER), agent: isAgent(actor) };
+}
+
+/**
+ * A person with an account: not an agent, not the service portal. Tokens and
+ * approvals are decided by people, so these routes need one.
+ */
+export async function requirePerson(): Promise<User> {
+  const email = await currentEmail();
+  const user = email && !isAgent(email) ? getUser(email) : null;
+  if (!user || user.disabledAt) {
+    throw new ForbiddenError(
+      storeInUse() ? 'this needs a signed-in person' : 'create accounts in IAM before using tokens',
+    );
+  }
+  return user;
 }
 
 export class ForbiddenError extends Error {}

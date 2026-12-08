@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Box, Cloud, Database, Github, HardDrive, Laptop, PanelsTopLeft, Plus, Recycle, Server, Settings, ShieldCheck, GitBranch, Cylinder } from 'lucide-react';
+import { Box, Cloud, Database, Github, HardDrive, Laptop, PanelsTopLeft, Plus, Recycle, Server, Settings, ShieldCheck, Activity, GitBranch, Cylinder } from 'lucide-react';
 
 interface Item {
   name: string;
@@ -108,6 +108,12 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
         href: '/dashboard/devices',
         icon: <Laptop size={18} />,
         match: (p) => p.startsWith('/dashboard/devices'),
+      },
+      {
+        name: 'Activity',
+        href: '/dashboard/activity',
+        icon: <Activity size={18} />,
+        match: (p) => p.startsWith('/dashboard/activity'),
       },
       {
         name: 'Residue',

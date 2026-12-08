@@ -3,6 +3,8 @@ import { SESSION_COOKIE, verifySession } from '@/lib/session';
 import { ACCESS_HEADER, verifyAccessJwt } from '@/lib/access-jwt';
 import { getUser, storeInUse } from '@/lib/users';
 import { SERVICE_IDENTITY, SERVICE_PREFIX, serviceRequestAllowed } from '@/lib/service-auth';
+import { audit } from '@/lib/control';
+import { clientIp, tokenGate } from '@/lib/token-auth';
 
 // Runs on the Node runtime rather than the Edge one, so it can read the account
 // store. That is what makes disabling somebody take effect on their next
@@ -14,13 +16,37 @@ export const config = {
 
 /** The header route handlers read to learn who is asking. */
 export const IDENTITY_HEADER = 'x-bitpanel-user';
+/** Which token made the request, when one did. */
+export const TOKEN_HEADER = 'x-bitpanel-token';
 
-function allow(req: NextRequest, email: string) {
+const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function allow(req: NextRequest, email: string, tokenId?: string) {
   // Set from the verified identity only. The inbound value is overwritten
   // rather than merged: a client that sends its own x-bitpanel-user must not
   // be able to choose who the panel thinks it is.
   const headers = new Headers(req.headers);
   headers.set(IDENTITY_HEADER, email);
+  if (tokenId) headers.set(TOKEN_HEADER, tokenId);
+  else headers.delete(TOKEN_HEADER);
+
+  // Every change is written down, whoever makes it and however they got in.
+  // Reads are not: they change nothing, and would bury the changes.
+  if (!READS.has(req.method)) {
+    try {
+      audit({
+        actor: email,
+        tokenId: tokenId ?? null,
+        method: req.method,
+        path: req.nextUrl.pathname,
+        detail: null,
+        ip: clientIp(req.headers),
+      });
+    } catch (e) {
+      // A full disk must not lock everyone out of the panel that would fix it.
+      console.error('audit write failed:', (e as Error).message);
+    }
+  }
   return NextResponse.next({ request: { headers } });
 }
 
@@ -56,6 +82,12 @@ export async function middleware(req: NextRequest) {
     // Nothing to log in with yet, so a login form would be a dead end.
     return NextResponse.redirect(new URL('/setup', req.url));
   }
+
+  // A BitPanel token, for `bp`, CI and agents. Checked before the browser
+  // credentials, so a token request is judged by its token alone.
+  const gate = tokenGate(req.headers, pathname);
+  if (gate.kind === 'deny') return NextResponse.json({ error: gate.error }, { status: gate.status });
+  if (gate.kind === 'allow') return allow(req, gate.actor, gate.tokenId);
 
   // Cloudflare Access has already identified this person and signed a token
   // saying so. Believing it is the whole point of putting Access in front: the
