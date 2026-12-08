@@ -44,7 +44,11 @@ export async function readAppState(name: string, wanted?: Pick<BpSpec, 'database
       `s="$HOME/apps/static/$n"; if [ -d "$s" ]; then e TYPE static; ` +
       `BUILD_CMD=''; OUT_DIR=''; [ -f "$s/.staticrc" ] && . "$s/.staticrc"; ` +
       `e SBUILD "$BUILD_CMD"; e SOUT "$OUT_DIR"; e SSOURCE "$(git -C "$s/src" remote get-url origin 2>/dev/null)"; ` +
-      `e SCOMMIT "$(git -C "$s/src" rev-parse HEAD 2>/dev/null)"; fi`,
+      // The live commit is the live release's (after a rollback it is not HEAD):
+      // releases are named <stamp>-<short sha>, and public links to the live one.
+      `l=$(basename "$(readlink "$s/public" 2>/dev/null)" 2>/dev/null); c=''; ` +
+      `case "$l" in *-*) c=$(git -C "$s/src" rev-parse --verify --quiet "\${l##*-}^{commit}" 2>/dev/null) ;; esac; ` +
+      `e SCOMMIT "\${c:-$(git -C "$s/src" rev-parse HEAD 2>/dev/null)}"; fi`,
     30_000,
   );
   const f: Record<string, string> = {};
