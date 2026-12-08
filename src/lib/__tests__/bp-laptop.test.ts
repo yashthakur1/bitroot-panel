@@ -143,8 +143,9 @@ test('the bitpanel npm package ships bp as a command', () => {
   const pkg = JSON.parse(readFileSync(join(process.cwd(), 'cli', 'package.json'), 'utf8'));
   assert.equal(pkg.bin.bp, 'bp.js');
   assert.ok(pkg.files.includes('bp.js'));
-  const packed = spawnSync('npm', ['pack', '--dry-run', '--json'], { cwd: join(process.cwd(), 'cli'), encoding: 'utf8' });
-  const files = JSON.parse(packed.stdout)[0].files.map((f: { path: string }) => f.path);
-  assert.ok(files.includes('bp.js'), files.join(','));
+  // The plain listing, not --json: its shape differs between npm versions.
+  const packed = spawnSync('npm', ['pack', '--dry-run'], { cwd: join(process.cwd(), 'cli'), encoding: 'utf8' });
+  assert.equal(packed.status, 0, packed.stderr);
+  assert.match(`${packed.stdout}\n${packed.stderr}`, /\sbp\.js\n/);
   assert.match(readFileSync(BP, 'utf8'), /^#!\/usr\/bin\/env node\n/);
 });

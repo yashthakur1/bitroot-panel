@@ -1,6 +1,6 @@
 {
   "name": "bitpanel",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "description": "BitPanel: the installer, and bp, the command line that makes apps live on a BitPanel server",
   "bin": {
     "bitpanel": "index.js",
