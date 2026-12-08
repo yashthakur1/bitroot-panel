@@ -69,7 +69,7 @@ function Who({ actor }: { actor: string }) {
 
 export default function ActivityPage() {
   const [approvals, setApprovals] = useState<Approval[] | null>(null);
-  const [notifyOn, setNotifyOn] = useState(false);
+  const [teamlife, setTeamlife] = useState<{ on: boolean; approvers: number }>({ on: false, approvers: 0 });
   const [tokens, setTokens] = useState<Token[] | null>(null);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState('');
@@ -81,13 +81,13 @@ export default function ActivityPage() {
   const load = useCallback(async () => {
     try {
       const [a, t, l] = await Promise.all([
-        api<{ approvals: Approval[]; notify: boolean }>('/api/approvals'),
+        api<{ approvals: Approval[]; teamlife: { on: boolean; approvers: number } }>('/api/approvals'),
         api<{ tokens: Token[] }>('/api/tokens'),
         api<{ entries: Entry[] }>('/api/audit?limit=100'),
       ]);
       const changed = JSON.stringify(a.approvals) !== JSON.stringify(approvals);
       setApprovals(a.approvals);
-      setNotifyOn(a.notify);
+      setTeamlife(a.teamlife);
       setTokens(t.tokens);
       setEntries(l.entries);
       setError('');
@@ -152,15 +152,15 @@ export default function ActivityPage() {
     }
   };
 
-  const testNotify = async () => {
-    setBusy('notify');
+  const checkLink = async () => {
+    setBusy('teamlife');
     try {
       const r = await api<{ message: string }>('/api/approvals', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'test-notify' }),
+        body: JSON.stringify({ action: 'check-teamlife' }),
       });
-      setNote(`Test alert ${r.message}.`);
+      setNote(`TeamLife ${r.message}.`);
     } catch (e) {
       setNote((e as Error).message);
     } finally {
@@ -189,11 +189,15 @@ export default function ActivityPage() {
         <div className="flex items-center justify-between flex-wrap gap-2">
           <h2 className="text-lg font-medium">Waiting for you {pending.length > 0 && `(${pending.length})`}</h2>
           <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
-            {notifyOn ? <Bell size={14} /> : <BellOff size={14} />}
-            {notifyOn ? 'TeamLife alerts on' : 'TeamLife alerts off: set TEAMLIFE_NOTIFY_SECRET in .env'}
-            {notifyOn && (
-              <Button variant="outline" size="sm" disabled={busy === 'notify'} onClick={testNotify}>
-                Send a test
+            {teamlife.on ? <Bell size={14} /> : <BellOff size={14} />}
+            {!teamlife.on
+              ? 'TeamLife off: set TEAMLIFE_APPROVALS_KEY in .env'
+              : teamlife.approvers
+                ? 'Also in the TeamLife app'
+                : 'Shown in TeamLife; decide here'}
+            {teamlife.on && (
+              <Button variant="outline" size="sm" disabled={busy === 'teamlife'} onClick={checkLink}>
+                Check link
               </Button>
             )}
           </div>

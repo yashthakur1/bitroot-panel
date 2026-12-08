@@ -2,14 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requirePerson } from '@/lib/current-user';
 import { ControlError, decideApproval, getApproval, getToken, listApprovals } from '@/lib/control';
 import { controlFail } from '@/lib/control-http';
-import { notify, notifyConfigured } from '@/lib/notify';
+import { approvers, checkTeamlife, pullDecisions, reportToTeamlife, teamlifeConfigured } from '@/lib/teamlife';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
     await requirePerson();
-    return NextResponse.json({ approvals: listApprovals(50), notify: notifyConfigured() });
+    await pullDecisions();
+    return NextResponse.json({
+      approvals: listApprovals(50),
+      teamlife: { on: teamlifeConfigured(), approvers: approvers().length },
+    });
   } catch (e) {
     return controlFail(e);
   }
@@ -23,8 +27,8 @@ export async function POST(req: NextRequest) {
     const me = await requirePerson();
     const body = await req.json();
 
-    if (body.action === 'test-notify') {
-      const r = await notify({ title: 'BitPanel test', message: `Sent by ${me.email}. Agent approvals will arrive like this.` });
+    if (body.action === 'check-teamlife') {
+      const r = await checkTeamlife();
       return NextResponse.json(r, { status: r.ok ? 200 : 502 });
     }
 
@@ -37,7 +41,9 @@ export async function POST(req: NextRequest) {
     if (body.decision !== 'approve' && body.decision !== 'reject') {
       throw new ControlError('decision must be approve or reject');
     }
-    return NextResponse.json({ approval: decideApproval(a.id, body.decision === 'approve', me.email) });
+    const decided = decideApproval(a.id, body.decision === 'approve', me.email);
+    reportToTeamlife(a.id); // so TeamLife stops offering the buttons
+    return NextResponse.json({ approval: decided });
   } catch (e) {
     return controlFail(e);
   }

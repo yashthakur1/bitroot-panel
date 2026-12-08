@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { caller } from '@/lib/current-user';
 import { requestApproval } from '@/lib/control';
 import { controlFail } from '@/lib/control-http';
-import { notify } from '@/lib/notify';
+import { sendToTeamlife } from '@/lib/teamlife';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,14 +20,19 @@ export async function POST(req: NextRequest) {
       target: String(body.target ?? ''),
       summary: String(body.summary ?? ''),
     });
-    // The request stands whether or not the alert gets through; the panel's
+    // The request stands whether or not TeamLife gets it; the panel's
     // Activity page lists it either way.
-    const sent = await notify({
-      title: `Approve: ${a.action} ${a.target}`,
-      message: `${a.actor} asks: ${a.summary}\nOpen BitPanel > Activity to approve or reject. Expires in 15 minutes.`,
-      urgent: true,
-    });
-    return NextResponse.json({ approval: a, notified: sent.ok }, { status: 201 });
+    const sent = await sendToTeamlife(a);
+    const base = process.env.BITPANEL_URL?.replace(/\/+$/, '');
+    return NextResponse.json(
+      {
+        approval: a,
+        teamlife: sent.ok,
+        // For the agent to show the person it is talking to.
+        approveAt: base ? `${base}/dashboard/activity` : '/dashboard/activity',
+      },
+      { status: 201 },
+    );
   } catch (e) {
     return controlFail(e);
   }

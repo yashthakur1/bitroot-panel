@@ -336,21 +336,25 @@ export function listApprovals(limit = 50): Approval[] {
   return rows.map(toApproval);
 }
 
-export function decideApproval(id: string, approve: boolean, by: string): Approval {
+export function decideApproval(id: string, approve: boolean, by: string, via: 'panel' | 'teamlife' = 'panel'): Approval {
   if (isAgent(by)) throw new ControlError('an agent cannot decide approvals', 403);
   const a = getApproval(id);
   if (!a) throw new ControlError('no such approval', 404);
   if (a.status !== 'pending') throw new ControlError(`this request is already ${a.status}`, 409);
   const t = now();
-  store()
-    .prepare('UPDATE approvals SET status = ?, decided_at = ?, decided_by = ?, deadline = ? WHERE id = ?')
-    .run(approve ? 'approved' : 'rejected', t, by, approve ? t + USE_WITHIN : a.deadline, id);
+  const r = store()
+    .prepare(
+      "UPDATE approvals SET status = ?, decided_at = ?, decided_by = ?, deadline = ? WHERE id = ? AND status = 'pending' AND deadline > ?",
+    )
+    .run(approve ? 'approved' : 'rejected', t, by, approve ? t + USE_WITHIN : a.deadline, id, t);
+  // Two deciders at once (a tap here and one in TeamLife): only one changes the row.
+  if (r.changes !== 1) throw new ControlError('this request was decided a moment ago', 409);
   audit({
     actor: by,
     tokenId: null,
     method: approve ? 'APPROVE' : 'REJECT',
     path: `${a.action} ${a.target}`,
-    detail: `approval ${id} for ${a.actor}`,
+    detail: `approval ${id} for ${a.actor}${via === 'teamlife' ? ', in TeamLife' : ''}`,
     ip: null,
   });
   return getApproval(id)!;
@@ -360,6 +364,9 @@ export function decideApproval(id: string, approve: boolean, by: string): Approv
  * Spends an approval. True once, and only for the same actor, action and
  * target that were approved, inside the time it stays valid. An approval to
  * delete one app cannot be spent deleting another.
+ *
+ * Callers then call reportToTeamlife(id) from teamlife.ts, so TeamLife shows
+ * the request as done. (Not called from here: teamlife.ts imports this file.)
  */
 export function consumeApproval(id: string, actor: string, action: string, target: string): boolean {
   const a = getApproval(id);
