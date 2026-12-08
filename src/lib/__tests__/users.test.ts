@@ -41,10 +41,10 @@ test('the stored value is a hash, never the password', async () => {
 
 test('creating an account puts the store in charge', async () => {
   const u = await users();
-  await u.createUser({ email: 'YT@bitroot.org', password: 'superadminpass1', role: 'superadmin' });
+  await u.createUser({ email: 'OWNER@example.com', password: 'superadminpass1', role: 'superadmin' });
   assert.equal(u.storeInUse(), true);
   // Normalised on the way in, so the same person cannot hold two accounts.
-  assert.equal(u.getUser('yt@bitroot.org')?.email, 'yt@bitroot.org');
+  assert.equal(u.getUser('owner@example.com')?.email, 'owner@example.com');
 });
 
 test('the database file is not readable by anyone else', async () => {
@@ -55,38 +55,38 @@ test('the database file is not readable by anyone else', async () => {
 test('a duplicate is named, not raised as a SQL error', async () => {
   const u = await users();
   await assert.rejects(
-    () => u.createUser({ email: 'yt@bitroot.org', password: 'anotherpassword' }),
+    () => u.createUser({ email: 'owner@example.com', password: 'anotherpassword' }),
     (e: Error) => e instanceof u.UserExistsError,
   );
 });
 
 test('authenticate refuses a disabled account, then allows it again', async () => {
   const u = await users();
-  await u.createUser({ email: 'tech@bitroot.org', password: 'techpassword12' });
-  assert.ok(await u.authenticate('tech@bitroot.org', 'techpassword12'));
+  await u.createUser({ email: 'tech@example.com', password: 'techpassword12' });
+  assert.ok(await u.authenticate('tech@example.com', 'techpassword12'));
 
-  u.setDisabled('tech@bitroot.org', true);
-  assert.equal(await u.authenticate('tech@bitroot.org', 'techpassword12'), null);
+  u.setDisabled('tech@example.com', true);
+  assert.equal(await u.authenticate('tech@example.com', 'techpassword12'), null);
 
-  u.setDisabled('tech@bitroot.org', false);
-  assert.ok(await u.authenticate('tech@bitroot.org', 'techpassword12'));
+  u.setDisabled('tech@example.com', false);
+  assert.ok(await u.authenticate('tech@example.com', 'techpassword12'));
 });
 
 test('disabling and changing a password both bump the epoch', async () => {
   const u = await users();
-  const before = u.getUser('tech@bitroot.org')!.epoch;
-  u.setDisabled('tech@bitroot.org', true);
-  const afterDisable = u.getUser('tech@bitroot.org')!.epoch;
+  const before = u.getUser('tech@example.com')!.epoch;
+  u.setDisabled('tech@example.com', true);
+  const afterDisable = u.getUser('tech@example.com')!.epoch;
   assert.ok(afterDisable > before, 'disable must retire existing sessions');
 
-  await u.setPassword('tech@bitroot.org', 'a-brand-new-password');
-  assert.ok(u.getUser('tech@bitroot.org')!.epoch > afterDisable,
+  await u.setPassword('tech@example.com', 'a-brand-new-password');
+  assert.ok(u.getUser('tech@example.com')!.epoch > afterDisable,
     'a password change must retire existing sessions');
 });
 
 test('an unknown address is refused like a wrong password', async () => {
   const u = await users();
-  assert.equal(await u.authenticate('nobody@bitroot.org', 'whatever12345'), null);
+  assert.equal(await u.authenticate('nobody@example.com', 'whatever12345'), null);
 });
 
 test('the last superadmin is countable, so callers can refuse to remove them', async () => {

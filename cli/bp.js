@@ -77,6 +77,32 @@ function panelUrl() {
   return `http://127.0.0.1:${port}`;
 }
 
+/**
+ * A token must not cross the internet in plain HTTP. http:// is fine to this
+ * machine, to a Tailscale address (100.64.0.0/10, *.ts.net) and to a bare
+ * MagicDNS or LAN name (no dot): those are local or WireGuard-encrypted.
+ * Anything else needs https://.
+ */
+function assertSafeUrl(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    fail(`the panel address is not a URL: ${raw}`, 'for example: bp login --url http://my-server:3210', USAGE);
+  }
+  if (u.protocol === 'https:') return;
+  if (u.protocol !== 'http:') fail('the panel address must start with http:// or https://', null, USAGE);
+  const h = u.hostname.replace(/^\[|\]$/g, '');
+  const tailnet = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(h) || h.endsWith('.ts.net');
+  const local = ['localhost', '127.0.0.1', '::1'].includes(h) || /^127\./.test(h) || /^::ffff:127\./.test(h) || h === '::ffff:7f00:1';
+  if (tailnet || local || !h.includes('.') && !h.includes(':')) return;
+  fail(
+    `not sending a token to ${u.host} over plain http`,
+    'use https://, or reach the panel over Tailscale (http://<tailscale-name>:3210)',
+    USAGE,
+  );
+}
+
 /** True when the panel is another machine: then it cannot read folders here. */
 function panelIsRemote() {
   try {
@@ -96,6 +122,7 @@ function token() {
 }
 
 async function api(method, path, body, { raw = false } = {}) {
+  assertSafeUrl(panelUrl());
   const t = token();
   if (!t) fail('no token', 'run: bp login   (or set BP_TOKEN)', AUTH);
   let res;

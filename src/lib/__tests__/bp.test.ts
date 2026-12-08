@@ -116,7 +116,7 @@ test('the agent’s own app at a new commit: deploy, no approval', async () => {
 test('an app the agent did not create needs a person, and the approval is tied to the plan', async () => {
   const s = (await spec()).parseSpec(base, ROOT);
   const { makePlan } = await plan();
-  for (const owner of [null, 'yt@bitroot.org', 'agent:other']) {
+  for (const owner of [null, 'owner@example.com', 'agent:other']) {
     const p = makePlan(s, await state({ owner }), C2, 'agent:opencode');
     assert.ok(p.approval, String(owner));
     assert.equal(p.approval!.action, 'bp-up');
@@ -129,7 +129,7 @@ test('an app the agent did not create needs a person, and the approval is tied t
 
 test('a person never waits for approval', async () => {
   const s = (await spec()).parseSpec(base, ROOT);
-  const p = (await plan()).makePlan(s, await state({ owner: 'agent:opencode' }), C2, 'yt@bitroot.org');
+  const p = (await plan()).makePlan(s, await state({ owner: 'agent:opencode' }), C2, 'owner@example.com');
   assert.equal(p.approval, null);
 });
 
@@ -166,8 +166,8 @@ test('app owners are recorded, replaced and written to the log', async () => {
   assert.equal(c.appOwner('shop'), null);
   c.setAppOwner('shop', 'agent:opencode', 'agent:opencode');
   assert.equal(c.appOwner('shop'), 'agent:opencode');
-  c.setAppOwner('shop', 'yt@bitroot.org', 'yt@bitroot.org');
-  assert.equal(c.appOwner('shop'), 'yt@bitroot.org');
+  c.setAppOwner('shop', 'owner@example.com', 'owner@example.com');
+  assert.equal(c.appOwner('shop'), 'owner@example.com');
   assert.ok(c.listAudit({ limit: 5 }).some((e) => e.method === 'OWN' && e.path === 'shop'));
   assert.throws(() => c.setAppOwner('Bad Name', 'x', 'y'));
   assert.throws(() => c.setAppOwner('shop', 'two words', 'y'));

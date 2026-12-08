@@ -149,3 +149,17 @@ test('the bitpanel npm package ships bp as a command', () => {
   assert.match(`${packed.stdout}\n${packed.stderr}`, /\sbp\.js\n/);
   assert.match(readFileSync(BP, 'utf8'), /^#!\/usr\/bin\/env node\n/);
 });
+
+test('a token never goes to an internet host over plain http', async () => {
+  const r = repo();
+  for (const url of ['http://203.0.113.9:3210', 'http://panel.example.com', 'http://[2001:db8::1]:3210', 'ftp://panel.example.com']) {
+    const x = await bp(r.dir, url, ['whoami']);
+    assert.equal(x.code, 2, `${url}: ${x.err}`);
+    assert.match(x.err, /plain http|must start with/, url);
+  }
+  // This machine is fine over http (here the panel simply is not running).
+  for (const url of ['http://127.0.0.1:1', 'http://localhost:1']) {
+    const x = await bp(r.dir, url, ['whoami']);
+    assert.doesNotMatch(x.err, /plain http/, url);
+  }
+});

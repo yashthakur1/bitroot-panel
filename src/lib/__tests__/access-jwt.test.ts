@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, createSign } from 'node:crypto';
 import { verifyAccessJwt } from '../access-jwt';
 
-const TEAM = 'bitroot-team';
+const TEAM = 'example-team';
 const AUD = 'a'.repeat(64);
 const ISS = `https://${TEAM}.cloudflareaccess.com`;
 
@@ -18,7 +18,7 @@ const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url')
 
 function mint(claims: Record<string, unknown>, header: Record<string, unknown> = {}) {
   const h = b64({ alg: 'RS256', kid: 'test', ...header });
-  const p = b64({ iss: ISS, aud: AUD, exp: Math.floor(Date.now() / 1000) + 600, email: 'tech@bitroot.org', ...claims });
+  const p = b64({ iss: ISS, aud: AUD, exp: Math.floor(Date.now() / 1000) + 600, email: 'tech@example.com', ...claims });
   const signer = createSign('RSA-SHA256');
   signer.update(`${h}.${p}`);
   return `${h}.${p}.${signer.sign(privateKey).toString('base64url')}`;
@@ -39,7 +39,7 @@ after(() => {
 
 test('a well-formed token yields the identity', async () => {
   const id = await verifyAccessJwt(mint({}), TEAM, AUD);
-  assert.equal(id?.email, 'tech@bitroot.org');
+  assert.equal(id?.email, 'tech@example.com');
 });
 
 test('a token for a DIFFERENT application in the same team is refused', async () => {
@@ -68,7 +68,7 @@ test('alg none is refused before any key is consulted', async () => {
 test('a tampered payload is refused', async () => {
   const token = mint({});
   const [h, , s] = token.split('.');
-  const forged = `${h}.${b64({ iss: ISS, aud: AUD, exp: Math.floor(Date.now() / 1000) + 600, email: 'yt@bitroot.org' })}.${s}`;
+  const forged = `${h}.${b64({ iss: ISS, aud: AUD, exp: Math.floor(Date.now() / 1000) + 600, email: 'owner@example.com' })}.${s}`;
   assert.equal(await verifyAccessJwt(forged, TEAM, AUD), null);
 });
 
