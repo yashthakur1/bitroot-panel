@@ -9,7 +9,22 @@ only through `bp`.
 | `opencode/opencode.jsonc` | `~/.config/opencode/opencode.jsonc` (merge with what is there) |
 | `opencode/AGENTS-bitpanel.md` | add to the end of `~/.config/opencode/AGENTS.md` |
 
-Then:
+To give the agent its own Linux user (recommended), run on the server, as the
+panel's user:
+
+```sh
+bash agent-kit/setup-agent-user.sh            # user opencode, /srv/hetz-coding-projects
+```
+
+It does every step below, and more: the user, the shared projects folder, the
+panel setting, bp for all users, the OpenCode files and pairing, the token,
+and a systemd service `opencode-agent`. Safe to run again.
+
+**Limit:** the agent's deployed apps still build and run as the panel's user.
+An agent that wants to can put code in its own app's build script. Until apps
+run as a separate user, keep `laravel-admin`-style agent apps under review.
+
+By hand, without a separate user:
 
 1. In the panel, make an agent token named after the agent (Activity → Tokens,
    kind agent, for example `opencode`). Apps it creates are owned by `agent:opencode`.
