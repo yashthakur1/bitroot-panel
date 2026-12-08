@@ -117,9 +117,11 @@ export function applyPlan(spec: BpSpec, plan: Plan, who: { actor: string; tokenI
               break;
             }
             case 'static-settings': {
+              // Only what changed: the panel's checks refuse "." as an output
+              // folder, which a site without a build keeps.
               await updateStaticConfig(spec.name, {
-                buildScript: step.build.replace(/^npm run /, ''),
-                outDir: step.out,
+                ...(step.build !== undefined ? { buildScript: step.build.replace(/^npm run /, '') } : {}),
+                ...(step.out !== undefined ? { outDir: step.out } : {}),
               });
               say(`  saved; the build below uses them\n`);
               break;

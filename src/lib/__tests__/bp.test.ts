@@ -411,3 +411,22 @@ test('static-site pins a build to a commit by the same rules as project', () => 
   assert.equal(fn(r.home, `pull_checkout ${r.app}`, {}, STATIC).status, 0);
   assert.equal(r.g(r.app, 'rev-parse', 'HEAD'), c3);
 });
+
+test('static settings carry only what changed', async () => {
+  const { parseSpec } = await spec();
+  const { makePlan } = await plan();
+  const s = parseSpec({ name: 'docs', type: 'static', source: `${ROOT}/docs`, build: '', out: '.' }, ROOT);
+  const live = { type: 'static' as const, source: `${ROOT}/docs`, build: 'npm run build', out: '.', releases: true, liveCommit: C1 };
+  const p = makePlan(s, await state(live), C1, 'agent:opencode');
+  const step = p.steps.find((x) => x.kind === 'static-settings') as { build?: string; out?: string };
+  assert.deepEqual({ build: step.build, out: step.out }, { build: '', out: undefined });
+});
+
+test('static-site create keeps an empty build ("no build"), defaults an unset one', () => {
+  const s = readFileSync(path.join(process.cwd(), 'server-scripts', 'static-site'), 'utf8');
+  assert.match(s, /"\$\{BUILD_CMD-npm run build\}"/);
+  const run = (env: Record<string, string>) =>
+    spawnSync('bash', ['-c', 'printf "%q" "${BUILD_CMD-npm run build}"'], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } as unknown as NodeJS.ProcessEnv }).stdout;
+  assert.equal(run({ BUILD_CMD: '' }), "''");
+  assert.equal(run({}), 'npm\\ run\\ build');
+});

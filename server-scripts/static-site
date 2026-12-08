@@ -245,9 +245,11 @@ cmd_create() {
 
   echo "=== creating static site $name ==="
   mkdir -p "$dir"
-  # %q so values with spaces (build commands) survive being sourced back
+  # %q so values with spaces (build commands) survive being sourced back.
+  # BUILD_CMD set but empty means "no build" (plain files), so only an unset
+  # one gets the default.
   printf 'BUILD_CMD=%q\nOUT_DIR=%q\nPORT=%q\nREPO=%q\nBRANCH=%q\nDOMAIN_SUFFIX=%q\n' \
-    "${BUILD_CMD:-npm run build}" "${OUT_DIR:-dist}" "$port" "$repo" "${branch:-}" "$DOMAIN_SUFFIX" > "$dir/.staticrc"
+    "${BUILD_CMD-npm run build}" "${OUT_DIR:-dist}" "$port" "$repo" "${branch:-}" "$DOMAIN_SUFFIX" > "$dir/.staticrc"
 
   echo "  cloning..."
   # A private repo is read with the per-site deploy key that

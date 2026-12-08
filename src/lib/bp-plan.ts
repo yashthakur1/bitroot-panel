@@ -40,7 +40,7 @@ export interface AppState {
 export type Step =
   | { kind: 'create'; text: string; source: string; port: number | 'auto'; branch: string; public: boolean }
   | { kind: 'create-static'; text: string; source: string; port: number | 'auto'; branch: string; public: boolean; commit: string }
-  | { kind: 'static-settings'; text: string; build: string; out: string }
+  | { kind: 'static-settings'; text: string; build?: string; out?: string }
   | { kind: 'settings'; text: string; root: string; build: string; start: string }
   | { kind: 'releases'; text: string; on: boolean }
   | { kind: 'env'; text: string; keys: string[] }
@@ -222,7 +222,12 @@ function staticSteps(spec: BpSpec, state: AppState, commit: string, steps: Step[
     const parts: string[] = [];
     if (state.build !== spec.build) parts.push(`build "${state.build}" → "${spec.build}"`);
     if (state.out !== spec.out) parts.push(`out "${state.out}" → "${spec.out}"`);
-    steps.push({ kind: 'static-settings', text: `settings: ${parts.join(', ')}`, build: spec.build, out: spec.out });
+    steps.push({
+      kind: 'static-settings',
+      text: `settings: ${parts.join(', ')}`,
+      ...(state.build !== spec.build ? { build: spec.build } : {}),
+      ...(state.out !== spec.out ? { out: spec.out } : {}),
+    });
   }
   if (state.liveCommit !== commit || steps.length) {
     steps.push({
