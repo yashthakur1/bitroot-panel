@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# bp — the BitPanel CLI. The code is cli/bp.js in the panel's checkout, so it
+# is always the version that matches this panel.
+exec node "${BITPANEL_APP:-$HOME/apps/bitroot-panel}/cli/bp.js" "$@"

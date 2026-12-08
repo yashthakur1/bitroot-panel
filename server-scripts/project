@@ -451,12 +451,32 @@ prune_service_releases() {
   git -C "$repo" worktree prune 2>/dev/null || true
 }
 
+# Bring a checkout up to date. Normally the newest commit on its branch; with
+# DEPLOY_REF set (bp up), exactly that commit, so what was planned is what goes
+# live. A checkout already past DEPLOY_REF is refused rather than moved back:
+# going back is `project rollback`, not a side effect of a deploy.
+pull_checkout() {
+  local dir="$1" want head
+  if [ -z "${DEPLOY_REF:-}" ]; then
+    (cd "$dir" && git pull --ff-only) || die "git pull failed (diverged? uncommitted changes?)"
+    return
+  fi
+  printf '%s' "$DEPLOY_REF" | grep -Eq '^[0-9a-f]{7,40}$' || die "DEPLOY_REF must be a commit hash"
+  (cd "$dir" && git fetch --quiet origin) || die "git fetch failed"
+  want=$(git -C "$dir" rev-parse --verify --quiet "${DEPLOY_REF}^{commit}") \
+    || die "commit $DEPLOY_REF is not in the source repo — commit and push it first"
+  (cd "$dir" && git merge --ff-only --quiet "$want") \
+    || die "cannot fast-forward to $DEPLOY_REF (diverged? uncommitted changes on the server?)"
+  head=$(git -C "$dir" rev-parse HEAD)
+  [ "$head" = "$want" ] || die "the server is already on $(git -C "$dir" rev-parse --short=7 HEAD), past $DEPLOY_REF — use rollback to go back"
+}
+
 deploy_release() {
   local name="$1" repo id rel app sha
   repo=$(project_dir "$name")
   echo "=== deploying $name (zero-downtime) ==="
-  echo "  pulling latest..."
-  (cd "$repo" && git pull --ff-only) || die "git pull failed (diverged? uncommitted changes?)"
+  echo "  pulling ${DEPLOY_REF:-latest}..."
+  pull_checkout "$repo"
   sha=$(git -C "$repo" rev-parse --short=7 HEAD)
   id="$(date -u +%Y%m%dT%H%M%SZ)-$sha"
   rel="$RELEASES_DIR/$name/$id"
@@ -679,6 +699,9 @@ cmd_clone() {
   require_name "$name"
   [ -n "$repo" ] || die "repo URL required"
   [ -n "$port" ] || die "port required — use 'project clone <name> <repo> <port>'"
+  # "auto": the first free port from 3700 up (bp up with "port": "auto").
+  if [ "$port" = auto ]; then port=$(next_free_port 3700); echo "  port $port"; fi
+  case "$port" in ''|*[!0-9]*) die "port must be a number or auto" ;; esac
   ROOT_DIR="${ROOT_DIR:-}"; BUILD_CMD="${BUILD_CMD:-}"; START_CMD="${START_CMD:-}"; DEPLOY_KEY="${DEPLOY_KEY:-}"
   ROOT_DIR="${ROOT_DIR%/}"
   check_root_dir "$ROOT_DIR"
@@ -830,10 +853,10 @@ cmd_deploy() {
   echo "=== deploying $name ==="
 
   # 1. pull latest
-  echo "  pulling latest..."
+  echo "  pulling ${DEPLOY_REF:-latest}..."
   # --ff-only: never create a surprise merge commit on the server; a diverged
   # checkout should fail loudly instead of silently merging.
-  (cd "$dir" && git pull --ff-only) || die "git pull failed (diverged? uncommitted changes?)"
+  pull_checkout "$dir"
 
   [ -d "$app" ] || die "root directory '$ROOT_DIR' no longer exists in the repo"
   link_env "$dir" "$app"
@@ -1110,6 +1133,38 @@ cmd_url() {
   fi
 }
 
+cmd_settings() {
+  # project settings <name>   change build settings of an existing project.
+  # Reads ROOT_DIR, BUILD_CMD and START_CMD from the environment; a variable that
+  # is not set at all keeps its saved value, an empty one clears it.
+  local name="$1" r="${ROOT_DIR-__keep__}" b="${BUILD_CMD-__keep__}" s="${START_CMD-__keep__}"
+  require_name "$name"
+  [ -d "$(project_dir "$name")" ] || die "project $name not found"
+  load_conf "$name"
+  [ "$r" = "__keep__" ] || ROOT_DIR="${r%/}"
+  [ "$b" = "__keep__" ] || BUILD_CMD="$b"
+  [ "$s" = "__keep__" ] || START_CMD="$s"
+  check_root_dir "$ROOT_DIR"
+  check_cmd "build command" "$BUILD_CMD"
+  check_cmd "start command" "$START_CMD"
+  save_conf "$name"
+  echo "  settings saved for $name (used from the next deploy)"
+}
+
+cmd_commit() {
+  # project commit <name>   the full hash of the commit that is live
+  local name="$1" id
+  require_name "$name"
+  load_conf "$name"
+  if [ "${RELEASES:-}" = 1 ]; then
+    id=$(current_release_id "$name")
+    [ -n "$id" ] || die "no live release for $name"
+    git -C "$RELEASES_DIR/$name/$id" rev-parse HEAD
+  else
+    git -C "$(project_dir "$name")" rev-parse HEAD 2>/dev/null || die "project $name not found"
+  fi
+}
+
 # ─── dispatch ─────────────────────────────────────────────────────────────────
 
 COMMAND="${1:-}"
@@ -1128,6 +1183,8 @@ case "$COMMAND" in
   releases) cmd_releases "$@" ;;
   rollback) cmd_rollback "$@" ;;
   env)      cmd_env "$@" ;;
+  settings) cmd_settings "$@" ;;
+  commit)   cmd_commit "$@" ;;
   remove)   cmd_remove "$@" ;;
   start)    cmd_start "$@" ;;
   stop)     cmd_stop "$@" ;;

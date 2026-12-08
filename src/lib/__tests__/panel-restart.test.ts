@@ -27,7 +27,7 @@ function restart(envFile: string, extra: Record<string, string> = {}) {
   chmodSync(join(bin, 'pm2'), 0o755);
   const r = spawnSync('sh', [SCRIPT], {
     encoding: 'utf8',
-    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, BITPANEL_APP: app, ...extra },
+    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, BITPANEL_APP: app, ...extra } as unknown as NodeJS.ProcessEnv,
   });
   assert.equal(r.status, 0, r.stderr);
   const lines = readFileSync(seen, 'utf8').split('\n');

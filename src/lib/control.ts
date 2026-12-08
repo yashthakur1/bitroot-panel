@@ -97,6 +97,12 @@ function store(): DatabaseSync {
       ip       TEXT
     );
     CREATE INDEX IF NOT EXISTS audit_at ON audit (at);
+    CREATE TABLE IF NOT EXISTS app_owners (
+      name       TEXT PRIMARY KEY,
+      owner      TEXT NOT NULL,
+      set_by     TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS approvals (
       id         TEXT PRIMARY KEY,
       actor      TEXT NOT NULL,
@@ -378,4 +384,36 @@ export function consumeApproval(id: string, actor: string, action: string, targe
     .prepare("UPDATE approvals SET status = 'used' WHERE id = ? AND status = 'approved'")
     .run(id);
   return r.changes === 1;
+}
+
+// ─── app owners ──────────────────────────────────────────────────────────────
+//
+// Who an app belongs to: the actor that created it through bp, or one a person
+// named later (bp adopt). An agent works freely on its own apps and asks first
+// for anyone else's. Apps made before owners were recorded have none, and so
+// count as someone else's.
+
+export function appOwner(name: string): string | null {
+  const r = store().prepare('SELECT owner FROM app_owners WHERE name = ?').get(name) as { owner: string } | undefined;
+  return r?.owner ?? null;
+}
+
+export function setAppOwner(name: string, owner: string, setBy: string): void {
+  if (!NAME_RE.test(name)) throw new ControlError('invalid app name');
+  if (!/^(agent:)?[^\s:]{1,120}$/.test(owner)) throw new ControlError('invalid owner');
+  store()
+    .prepare(
+      `INSERT INTO app_owners (name, owner, set_by, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(name) DO UPDATE SET owner = excluded.owner, set_by = excluded.set_by`,
+    )
+    .run(name, owner, setBy, now());
+  audit({ actor: setBy, tokenId: null, method: 'OWN', path: name, detail: `owner is now ${owner}`, ip: null });
+}
+
+export function forgetAppOwner(name: string): void {
+  store().prepare('DELETE FROM app_owners WHERE name = ?').run(name);
+}
+
+export function listAppOwners(): Array<{ name: string; owner: string }> {
+  return store().prepare('SELECT name, owner FROM app_owners ORDER BY name').all() as Array<{ name: string; owner: string }>;
 }

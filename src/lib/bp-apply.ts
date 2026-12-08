@@ -1,0 +1,135 @@
+// Carries out a plan from bp-plan.ts, step by step, as one text stream for bp.
+// The stream ends with "[[EXIT:0]]" when every step worked, and "[[EXIT:1]]"
+// at the first one that did not; later steps then do not run.
+//
+// Like runStream, it keeps going if the client disconnects: a half-finished
+// deploy is worse than an unread log.
+
+import { audit, setAppOwner } from './control';
+import type { BpSpec } from './bp-spec';
+import type { Plan, Step } from './bp-plan';
+import { takePendingSecrets } from './bp-state';
+import { restartWithEnv, writeProjectEnv, type EnvChange } from './project-env';
+import { runStream } from './runner';
+import { shq } from './validate';
+
+const EXIT = /\[\[EXIT:(\d+)\]\]/;
+
+/** Runs one shell command, forwarding its output; resolves to its exit code. */
+async function shell(cmd: string, say: (s: string) => void, timeoutMs = 1_800_000): Promise<number> {
+  const reader = runStream(cmd, timeoutMs).getReader();
+  const dec = new TextDecoder();
+  let code = 1;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    let text = dec.decode(value, { stream: true }).replaceAll('[[HB]]', '');
+    const m = EXIT.exec(text);
+    if (m) {
+      code = Number(m[1]);
+      text = text.replace(EXIT, '');
+    }
+    if (text) say(text);
+  }
+  return code;
+}
+
+function settingsEnv(s: { root: string; build: string; start: string }): string {
+  return `ROOT_DIR=${shq(s.root)} BUILD_CMD=${shq(s.build)} START_CMD=${shq(s.start)}`;
+}
+
+export function applyPlan(spec: BpSpec, plan: Plan, who: { actor: string; tokenId: string | null }): ReadableStream<Uint8Array> {
+  const enc = new TextEncoder();
+  return new ReadableStream({
+    async start(controller) {
+      const say = (s: string) => {
+        try {
+          controller.enqueue(enc.encode(s));
+        } catch {
+          // client went away; keep working
+        }
+      };
+      const done = (ok: boolean) => {
+        say(`\n[[EXIT:${ok ? 0 : 1}]]`);
+        try {
+          controller.close();
+        } catch {
+          // already closed
+        }
+      };
+      const log = (method: string, detail: string) =>
+        audit({ actor: who.actor, tokenId: who.tokenId, method, path: `bp ${spec.name}`, detail, ip: null });
+
+      // Values to put in the running process at the end, so a changed env
+      // takes effect even for apps that only read their environment.
+      const envChanges: EnvChange[] = [];
+      const settings = plan.steps.find((s): s is Extract<Step, { kind: 'settings' }> => s.kind === 'settings');
+
+      try {
+        for (const step of plan.steps) {
+          say(`\n▸ ${step.text}\n`);
+          switch (step.kind) {
+            case 'create': {
+              const cmd =
+                `${settingsEnv(settings ?? spec)} GIT_TERMINAL_PROMPT=0 ` +
+                `project clone ${shq(spec.name)} ${shq(step.source)} ${step.port} ${shq(step.branch)}` +
+                (step.public ? '' : ' --no-tunnel');
+              if ((await shell(cmd, say)) !== 0) {
+                log('BP-FAIL', `create failed`);
+                return done(false);
+              }
+              setAppOwner(spec.name, who.actor, who.actor);
+              const pending = await takePendingSecrets(spec.name, who.actor);
+              if (pending.length) {
+                const w = await writeProjectEnv(spec.name, pending);
+                say(`  secrets ${pending.map((p) => p.key).join(', ')} moved into .env\n`);
+                if (!w.ok) return done(false);
+                envChanges.push(...pending);
+              }
+              break;
+            }
+            case 'settings': {
+              // On a new app the settings went in with the create step.
+              if (plan.steps.some((s) => s.kind === 'create')) break;
+              if ((await shell(`${settingsEnv(step)} project settings ${shq(spec.name)}`, say, 60_000)) !== 0) return done(false);
+              break;
+            }
+            case 'releases': {
+              if ((await shell(`project zero-downtime ${shq(spec.name)} ${step.on ? 'on' : 'off'}`, say)) !== 0) return done(false);
+              break;
+            }
+            case 'env': {
+              const changes = step.keys.map((k) => ({ key: k, value: spec.env[k] }));
+              const w = await writeProjectEnv(spec.name, changes);
+              say(`  ${w.output}\n`);
+              if (!w.ok) return done(false);
+              envChanges.push(...changes);
+              break;
+            }
+            case 'deploy': {
+              if ((await shell(`DEPLOY_REF=${step.commit} GIT_TERMINAL_PROMPT=0 project deploy ${shq(spec.name)}`, say)) !== 0) {
+                log('BP-FAIL', `deploy ${step.commit.slice(0, 7)} failed`);
+                return done(false);
+              }
+              break;
+            }
+          }
+        }
+
+        if (envChanges.length) {
+          say(`\n▸ restart with the new env\n`);
+          const r = await restartWithEnv(spec.name, envChanges);
+          if (r.missing.length) {
+            say(`  not in the running process: ${r.missing.join(', ')} (fine if the app reads .env itself)\n`);
+          }
+        }
+        log('BP-UP', plan.steps.map((s) => s.text).join('; '));
+        say(`\n✓ ${spec.name} is up to date\n`);
+        done(true);
+      } catch (e) {
+        say(`\nerror: ${(e as Error).message}\n`);
+        done(false);
+      }
+    },
+  });
+}
