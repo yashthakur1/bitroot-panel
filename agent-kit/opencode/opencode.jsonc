@@ -1,0 +1,93 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // BitPanel agent kit. The agent changes what runs on this server only through
+  // `bp`, which the panel checks, records and, for apps the agent did not
+  // create, sends to a person for approval.
+  //
+  // These are deny rules, so they hold even when a session approves everything
+  // else (--auto). The last matching rule wins: the `bp` allow comes after the
+  // ~/bin deny, and the bp login/adopt denies after that.
+  //
+  // This is a fence for an agent that follows rules, not a wall: OpenCode still
+  // runs as the same Linux user as the panel. The wall is build step 4, its own
+  // user.
+  "permissions": [
+    // Service and system tools: use bp instead.
+    { "action": "shell", "resource": "pm2 *", "effect": "deny" },
+    { "action": "shell", "resource": "project *", "effect": "deny" },
+    { "action": "shell", "resource": "static-site *", "effect": "deny" },
+    { "action": "shell", "resource": "panel-restart *", "effect": "deny" },
+    { "action": "shell", "resource": "tunnel-add *", "effect": "deny" },
+    { "action": "shell", "resource": "tunnel-remove *", "effect": "deny" },
+    { "action": "shell", "resource": "new-app *", "effect": "deny" },
+    { "action": "shell", "resource": "postgres *", "effect": "deny" },
+    { "action": "shell", "resource": "bitpanel *", "effect": "deny" },
+    { "action": "shell", "resource": "sudo *", "effect": "deny" },
+    { "action": "shell", "resource": "su *", "effect": "deny" },
+    { "action": "shell", "resource": "doas *", "effect": "deny" },
+    { "action": "shell", "resource": "docker *", "effect": "deny" },
+    { "action": "shell", "resource": "docker-compose *", "effect": "deny" },
+    { "action": "shell", "resource": "systemctl *", "effect": "deny" },
+    { "action": "shell", "resource": "service *", "effect": "deny" },
+    { "action": "shell", "resource": "nginx *", "effect": "deny" },
+    { "action": "shell", "resource": "cloudflared *", "effect": "deny" },
+    { "action": "shell", "resource": "tailscale *", "effect": "deny" },
+    { "action": "shell", "resource": "ufw *", "effect": "deny" },
+    { "action": "shell", "resource": "iptables *", "effect": "deny" },
+    { "action": "shell", "resource": "crontab *", "effect": "deny" },
+    { "action": "shell", "resource": "opencode *", "effect": "deny" },
+
+    // The same tools called by path.
+    { "action": "shell", "resource": "/home/ubuntu/bin/*", "effect": "deny" },
+    { "action": "shell", "resource": "~/bin/*", "effect": "deny" },
+    { "action": "shell", "resource": "$HOME/bin/*", "effect": "deny" },
+    { "action": "shell", "resource": "/home/ubuntu/apps/*", "effect": "deny" },
+    { "action": "shell", "resource": "~/apps/*", "effect": "deny" },
+    { "action": "shell", "resource": "/home/ubuntu/.opencode/bin/*", "effect": "deny" },
+
+    // bp is the way in. Signing in and changing owners are for people.
+    { "action": "shell", "resource": "bp *", "effect": "allow" },
+    { "action": "shell", "resource": "bp login *", "effect": "deny" },
+    { "action": "shell", "resource": "bp adopt *", "effect": "deny" },
+
+    // Shell commands that name a protected folder. The read and edit rules
+    // below cover OpenCode's own file tools, not `cat` or `touch` in a shell.
+    { "action": "shell", "resource": "*/home/ubuntu/apps*", "effect": "deny" },
+    { "action": "shell", "resource": "*~/apps*", "effect": "deny" },
+    { "action": "shell", "resource": "*$HOME/apps*", "effect": "deny" },
+    { "action": "shell", "resource": "*${HOME}/apps*", "effect": "deny" },
+    { "action": "shell", "resource": "*/home/ubuntu/bin*", "effect": "deny" },
+    { "action": "shell", "resource": "*~/bin*", "effect": "deny" },
+    { "action": "shell", "resource": "*$HOME/bin*", "effect": "deny" },
+    { "action": "shell", "resource": "*.config/bitroot-panel*", "effect": "deny" },
+    { "action": "shell", "resource": "*.config/bitpanel*", "effect": "deny" },
+    { "action": "shell", "resource": "*.config/opencode*", "effect": "deny" },
+    { "action": "shell", "resource": "*.pm2*", "effect": "deny" },
+    { "action": "shell", "resource": "*.cloudflared*", "effect": "deny" },
+    { "action": "shell", "resource": "*.ssh/*", "effect": "deny" },
+
+    // Panel, live services, keys and these rules: not to be read or changed.
+    { "action": "external_directory", "resource": "~/apps/**", "effect": "deny" },
+    { "action": "external_directory", "resource": "~/apps-enterprise/**", "effect": "deny" },
+    { "action": "external_directory", "resource": "~/bin/**", "effect": "deny" },
+    { "action": "external_directory", "resource": "~/.pm2/**", "effect": "deny" },
+    { "action": "external_directory", "resource": "~/.cloudflared/**", "effect": "deny" },
+    { "action": "external_directory", "resource": "~/.ssh/**", "effect": "deny" },
+    { "action": "external_directory", "resource": "~/.config/bitroot-panel/**", "effect": "deny" },
+    { "action": "external_directory", "resource": "~/.config/bitpanel/**", "effect": "deny" },
+    { "action": "external_directory", "resource": "~/.config/opencode/**", "effect": "deny" },
+    { "action": "read", "resource": "~/apps/**", "effect": "deny" },
+    { "action": "read", "resource": "~/apps-enterprise/**", "effect": "deny" },
+    { "action": "read", "resource": "~/.pm2/**", "effect": "deny" },
+    { "action": "read", "resource": "~/.cloudflared/**", "effect": "deny" },
+    { "action": "read", "resource": "~/.ssh/**", "effect": "deny" },
+    { "action": "read", "resource": "~/.config/bitroot-panel/**", "effect": "deny" },
+    { "action": "read", "resource": "~/.config/bitpanel/**", "effect": "deny" },
+    { "action": "edit", "resource": "~/apps/**", "effect": "deny" },
+    { "action": "edit", "resource": "~/apps-enterprise/**", "effect": "deny" },
+    { "action": "edit", "resource": "~/bin/**", "effect": "deny" },
+    { "action": "edit", "resource": "~/.config/bitroot-panel/**", "effect": "deny" },
+    { "action": "edit", "resource": "~/.config/bitpanel/**", "effect": "deny" },
+    { "action": "edit", "resource": "~/.config/opencode/**", "effect": "deny" }
+  ]
+}
