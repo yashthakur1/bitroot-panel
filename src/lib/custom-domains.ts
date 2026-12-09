@@ -19,6 +19,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { db } from './users';
 import { run, runCached, runWithInput } from './runner';
 import { assertHostname, assertName, shq, ValidationError } from './validate';
+import { localTunnelId } from './cloudflare';
+import { domainRoute, dropCname, ensureCname, recordName, tunnelTarget, writeSiteBlock } from './tunnel-domains';
 
 /**
  * This box's own address on the public internet.
@@ -194,7 +196,13 @@ export function markActive(site: string, domain: string, active: boolean): void 
 export type DnsStatus = 'valid' | 'invalid' | 'unknown';
 
 /** What a domain's A record would need to be, in the shape the UI shows it. */
-export function requiredRecord(domain: string, publicIp: string): { type: 'A'; name: string; value: string } {
+export interface DnsRecordHint {
+  type: 'A' | 'CNAME';
+  name: string;
+  value: string;
+}
+
+export function requiredRecord(domain: string, publicIp: string): DnsRecordHint {
   const parts = domain.split('.');
   const name = parts.length > 2 ? parts.slice(0, -2).join('.') : '@';
   return { type: 'A', name, value: publicIp };
@@ -232,7 +240,7 @@ export async function checkDns(domain: string, publicIp: string | null): Promise
 
 export interface DomainStatus extends DomainRow {
   dns: DnsStatus;
-  record: { type: 'A'; name: string; value: string } | null;
+  record: DnsRecordHint | null;
 }
 
 const TRAEFIK_DYNAMIC_DIR = '$HOME/traefik/dynamic';
@@ -354,6 +362,7 @@ export interface SyncResult {
 export async function syncSite(site: string, port: number): Promise<SyncResult> {
   const name = assertName(site);
   const rows = listDomains(name);
+  if ((await domainRoute()) === 'tunnel') return syncViaTunnel(name, rows, port);
   const publicIp = await getPublicIp();
 
   const statuses = await Promise.all(
@@ -383,4 +392,84 @@ export async function syncSite(site: string, port: number): Promise<SyncResult> 
   const certified = certResults.every(Boolean);
 
   return { domains: statuses, certified };
+}
+
+// ─── through the tunnel ──────────────────────────────────────────────────────
+//
+// See tunnel-domains.ts. Every domain of the site gets an ingress rule at once
+// (a rule for a name whose DNS points elsewhere serves nothing), then each
+// gets its CNAME. A redirect entry is served like the rest: the tunnel has no
+// redirects, and the same page on both names beats a dead one.
+
+async function syncViaTunnel(name: string, rows: DomainRow[], port: number): Promise<SyncResult> {
+  const id = await localTunnelId();
+  if (!id) throw new Error('custom domains go through the tunnel, but this box runs no named tunnel');
+  const target = tunnelTarget(id);
+  await writeSiteBlock(name, port > 0 ? rows.map((r) => r.domain) : [], port);
+  // A route the public-IP way left behind would only confuse the next reader.
+  await run(`rm -f "${TRAEFIK_DYNAMIC_DIR}/${name}.yml"`, 10_000);
+
+  const statuses = await Promise.all(
+    rows.map(async (r): Promise<DomainStatus> => {
+      const dns = await ensureCname(r.domain, target, name);
+      return {
+        ...r,
+        dns: dns === 'valid' ? 'valid' : dns === 'conflict' ? 'invalid' : 'unknown',
+        record: { type: 'CNAME', name: recordName(r.domain), value: target },
+      };
+    }),
+  );
+  for (const s of statuses) markActive(name, s.domain, s.dns === 'valid');
+  // Cloudflare's edge holds the certificate: nothing to wait for here.
+  return { domains: statuses, certified: statuses.every((s) => s.dns === 'valid') };
+}
+
+/**
+ * The status of each domain without changing anything, for the pages that
+ * only show them. Through the tunnel the record is a CNAME, and whether it is
+ * in place is what the last sync found.
+ */
+export async function domainStatuses(rows: DomainRow[]): Promise<{ domains: DomainStatus[]; publicIp: string | null }> {
+  if ((await domainRoute()) === 'tunnel') {
+    const id = await localTunnelId();
+    const target = id ? tunnelTarget(id) : null;
+    return {
+      publicIp: null,
+      domains: rows.map((r) => ({
+        ...r,
+        dns: r.active ? 'valid' : 'invalid',
+        record: target ? { type: 'CNAME', name: recordName(r.domain), value: target } : null,
+      })),
+    };
+  }
+  const publicIp = await getPublicIp();
+  return {
+    publicIp,
+    domains: await Promise.all(
+      rows.map(async (r) => ({
+        ...r,
+        dns: await checkDns(r.domain, publicIp),
+        record: publicIp ? requiredRecord(r.domain, publicIp) : null,
+      })),
+    ),
+  };
+}
+
+/** The DNS record a new domain needs, for plans: where it must point, and whether the panel sets it. */
+export async function dnsHint(domain: string): Promise<{ record: DnsRecordHint | null; auto: boolean }> {
+  if ((await domainRoute()) === 'tunnel') {
+    const id = await localTunnelId();
+    if (!id) return { record: null, auto: false };
+    const auto = Boolean(process.env.CF_DNS_TOKEN || process.env.CF_API_TOKEN);
+    return { record: { type: 'CNAME', name: domain, value: tunnelTarget(id) }, auto };
+  }
+  const ip = await getPublicIp();
+  return { record: ip ? { type: 'A', name: domain, value: ip } : null, auto: false };
+}
+
+/** After a domain is removed: its CNAME goes too, if it is the panel's own. */
+export async function releaseDomainDns(domain: string): Promise<void> {
+  if ((await domainRoute()) !== 'tunnel') return;
+  const id = await localTunnelId();
+  if (id) await dropCname(domain, tunnelTarget(id));
 }

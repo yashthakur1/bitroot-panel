@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { addDomain, checkDns, getPublicIp, listDomains, requiredRecord, syncSite } from '@/lib/custom-domains';
+import { addDomain, domainStatuses, listDomains, syncSite } from '@/lib/custom-domains';
 import { domainError, NO_STORE } from '@/lib/custom-domains-http';
 import { currentEmail } from '@/lib/current-user';
 import { portForService } from '@/lib/routes';
@@ -11,14 +11,7 @@ import { assertName, ValidationError } from '@/lib/validate';
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   try {
     const name = assertName((await params).name);
-    const [rows, publicIp] = await Promise.all([listDomains(name), getPublicIp()]);
-    const domains = await Promise.all(
-      rows.map(async (r) => ({
-        ...r,
-        dns: await checkDns(r.domain, publicIp),
-        record: publicIp ? requiredRecord(r.domain, publicIp) : null,
-      })),
-    );
+    const { domains, publicIp } = await domainStatuses(listDomains(name));
     return NextResponse.json({ domains, publicIp }, { headers: NO_STORE });
   } catch (e) {
     return domainError(e);

@@ -44,7 +44,8 @@ More fields:
   `DATABASE_URL` (other names: `<NAME>_DATABASE_URL`). Do not put that key in
   `env` or `secrets`. bp never deletes a database.
 - `"domains": ["shop.example.com"]` adds the user's own domain. Only add one the
-  user gave you. Tell the user the DNS A record that `bp up --plan` shows.
+  user gave you. `bp up --plan` shows the DNS record. If it says "set by the
+  panel", nothing else is needed; otherwise tell the user the record to add.
 - A static site: `"type": "static"`, `"build": "npm run build"` and `"out": "dist"`
   (or `"build": ""` and `"out": "."` for plain files). No `start`, `env`,
   `secrets` or `databases`.

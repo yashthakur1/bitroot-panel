@@ -27,7 +27,7 @@ interface DomainStatus {
   redirectTo: string | null;
   active: boolean;
   dns: DnsStatus;
-  record: { type: "A"; name: string; value: string } | null;
+  record: { type: "A" | "CNAME"; name: string; value: string } | null;
 }
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -320,7 +320,7 @@ export default function DomainManager({ site, tunnelUrls = [] }: { site: string;
                       </tbody>
                     </table>
                   </div>
-                  {!publicIp && (
+                  {!publicIp && d.record.type === "A" && (
                     <p className="text-xs text-amber-600 dark:text-amber-400 mt-2">
                       Could not detect this server&apos;s public IP — the value above may be stale. Try refreshing.
                     </p>

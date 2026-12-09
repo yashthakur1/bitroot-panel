@@ -193,7 +193,9 @@ export function applyPlan(spec: BpSpec, plan: Plan, who: { actor: string; tokenI
               say(
                 d.dns === 'valid'
                   ? `  ${d.domain}: DNS is right, served here${r.certified ? ' with a certificate' : '; the certificate follows in a minute'}\n`
-                  : `  ${d.domain}: waiting for DNS${d.record ? ` (A record ${d.record.name} → ${d.record.value})` : ''}. The panel checks every 5 minutes.\n`,
+                  : d.dns === 'invalid' && d.record?.type === 'CNAME'
+                    ? `  ${d.domain}: the name already has another DNS record. The panel leaves it alone; point it with a CNAME to ${d.record.value}.\n`
+                    : `  ${d.domain}: waiting for DNS${d.record ? ` (${d.record.type} ${d.record.name} → ${d.record.value})` : ''}. The panel checks every 5 minutes.\n`,
               );
             }
           }

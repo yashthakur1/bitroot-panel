@@ -31,8 +31,8 @@ export interface AppState {
   databases: Record<string, boolean>;
   /** Custom domains attached now. */
   domains: string[];
-  /** Where a domain's A record must point; null when unknown. */
-  publicIp: string | null;
+  /** Per wanted domain: the DNS record it needs, and whether the panel sets it. */
+  domainDns: Record<string, { type: 'A' | 'CNAME'; value: string; auto: boolean }>;
   /** For each domain bitpanel.json lists that another app has: that app. */
   domainTaken: Record<string, string>;
 }
@@ -96,7 +96,7 @@ export function makePlan(spec: BpSpec, state: AppState, commit: string, actor: s
     }
     steps.push({
       kind: 'domain',
-      text: `add domain ${d}${state.publicIp ? ` (DNS: A record ${d} → ${state.publicIp})` : ''}`,
+      text: `add domain ${d}${dnsNote(d, state.domainDns[d])}`,
       domain: d,
     });
   }
@@ -236,4 +236,10 @@ function staticSteps(spec: BpSpec, state: AppState, commit: string, steps: Step[
       commit,
     });
   }
+}
+
+function dnsNote(domain: string, r: AppState['domainDns'][string] | undefined): string {
+  if (!r) return '';
+  const rec = `${r.type} ${domain} → ${r.value}`;
+  return r.auto ? ` (DNS: ${rec}, set by the panel)` : ` (DNS: ${r.type === 'A' ? 'A record' : 'CNAME'} ${domain} → ${r.value})`;
 }

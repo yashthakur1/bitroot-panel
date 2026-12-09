@@ -3,7 +3,7 @@
 
 import { appOwner } from './control';
 import type { BpSpec } from './bp-spec';
-import { domainSite, getPublicIp, listDomains } from './custom-domains';
+import { dnsHint, domainSite, listDomains } from './custom-domains';
 import { databaseExists, engineStatus } from './postgres';
 import { parseEnv } from './env';
 import type { AppState } from './bp-plan';
@@ -132,7 +132,7 @@ export async function takePendingSecrets(name: string, actor: string): Promise<A
 async function extras(
   name: string,
   wanted?: Pick<BpSpec, 'databases' | 'domains'>,
-): Promise<Pick<AppState, 'pgReady' | 'databases' | 'domains' | 'publicIp' | 'domainTaken'>> {
+): Promise<Pick<AppState, 'pgReady' | 'databases' | 'domains' | 'domainDns' | 'domainTaken'>> {
   const dbs = wanted?.databases ?? [];
   let pgReady = false;
   const databases: Record<string, boolean> = {};
@@ -141,13 +141,17 @@ async function extras(
     if (pgReady) for (const d of dbs) databases[d.db] = await databaseExists(d.db);
   }
   const domains = listDomains(name).map((r) => r.domain);
-  const publicIp = wanted?.domains.length ? await getPublicIp() : null;
+  const domainDns: AppState['domainDns'] = {};
+  for (const d of (wanted?.domains ?? []).filter((x) => !domains.includes(x))) {
+    const h = await dnsHint(d);
+    if (h.record) domainDns[d] = { type: h.record.type, value: h.record.value, auto: h.auto };
+  }
   const domainTaken: Record<string, string> = {};
   for (const d of wanted?.domains ?? []) {
     const site = domainSite(d);
     if (site && site !== name) domainTaken[d] = site;
   }
-  return { pgReady, databases, domains, publicIp, domainTaken };
+  return { pgReady, databases, domains, domainDns, domainTaken };
 }
 
 /** The script that manages this app: static-site for static sites, project for the rest. */

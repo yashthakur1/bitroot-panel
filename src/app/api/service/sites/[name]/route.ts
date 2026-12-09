@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { checkDns, getPublicIp, listDomains, requiredRecord } from '@/lib/custom-domains';
+import { domainStatuses, listDomains } from '@/lib/custom-domains';
 import { domainError, NO_STORE } from '@/lib/custom-domains-http';
 import { setPipelineBranch } from '@/lib/pipelines';
 import { deployInProgress, readStaticConfig, updateStaticConfig } from '@/lib/static-config';
@@ -10,14 +10,11 @@ import { assertName } from '@/lib/validate';
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   try {
     const name = assertName((await params).name);
-    const [config, publicIp, deploying] = await Promise.all([readStaticConfig(name), getPublicIp(), deployInProgress(name)]);
-    const domains = await Promise.all(
-      listDomains(name).map(async (r) => ({
-        ...r,
-        dns: await checkDns(r.domain, publicIp),
-        record: publicIp ? requiredRecord(r.domain, publicIp) : null,
-      })),
-    );
+    const [config, { domains, publicIp }, deploying] = await Promise.all([
+      readStaticConfig(name),
+      domainStatuses(listDomains(name)),
+      deployInProgress(name),
+    ]);
     return NextResponse.json({ config, domains, publicIp, deploying }, { headers: NO_STORE });
   } catch (e) {
     return domainError(e);

@@ -3,7 +3,7 @@ import { approvalRequired, bpFail, requireCaller, spendApproval } from '@/lib/bp
 import { removeApproval } from '@/lib/bp-ops';
 import { RESERVED } from '@/lib/bp-spec';
 import { audit, ControlError, forgetAppOwner } from '@/lib/control';
-import { listDomains, removeDomain, syncSite } from '@/lib/custom-domains';
+import { listDomains, releaseDomainDns, removeDomain, syncSite } from '@/lib/custom-domains';
 import { readAppState, toolFor } from '@/lib/bp-state';
 import { looksSecret } from '@/lib/env';
 import { parsePm2Json } from '@/lib/ports';
@@ -80,8 +80,12 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ name:
           60_000,
         )
       : null;
-    for (const d of listDomains(name)) removeDomain(name, d.domain);
-    await syncSite(name, 0); // no domains left: drops the Traefik route file
+    const gone = listDomains(name).map((d) => d.domain);
+    for (const d of gone) {
+      try { removeDomain(name, d); } catch { /* an apex takes its www with it */ }
+    }
+    await syncSite(name, 0); // no domains left: drops the route (tunnel block or Traefik file)
+    for (const d of gone) await releaseDomainDns(d);
     forgetAppOwner(name);
     audit({ actor: c.actor, tokenId: c.tokenId, method: 'BP-REMOVE', path: `bp ${name}`, detail: r.ok ? 'removed' : 'remove failed', ip: null });
     const where = kept?.ok ? kept.output.trim().split('\n').pop() : null;

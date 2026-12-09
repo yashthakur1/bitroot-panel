@@ -72,7 +72,7 @@ agents that run on the server.
 | `secrets` | Names only. Set each value with `bp env set NAME`. |
 | `deployKey` | `true` to clone a private repo over ssh with the app's own deploy key (`bp deploy-key`). |
 | `databases` | Short names, for example `["main"]`. bp makes the PostgreSQL database `<app>_<name>` and puts its connection string in `DATABASE_URL` (for `main`) or `<NAME>_DATABASE_URL`. |
-| `domains` | Your own hostnames, for example `["shop.example.com"]`. bp adds them and serves them with a certificate when their DNS points here; the plan shows the A record. |
+| `domains` | Your own hostnames, for example `["shop.example.com"]`. On a box with a Cloudflare tunnel, bp adds an ingress rule and a proxied CNAME to the tunnel (the CNAME only when the panel's `CF_DNS_TOKEN` or `CF_API_TOKEN` can edit that zone; it never changes a record it did not make). Otherwise it serves them on the public IP with Traefik and the plan shows the A record. `BITPANEL_DOMAIN_ROUTE=ip` or `tunnel` forces one way. |
 
 bp never deletes a database or a domain. Taking one out of the file leaves it
 where it is; a person removes it in the panel. A database that exists already,

@@ -75,7 +75,7 @@ async function state(over: Partial<import('../bp-plan').AppState> = {}): Promise
     pgReady: true,
     databases: {},
     domains: [],
-    publicIp: '203.0.113.7',
+    domainDns: {},
     domainTaken: {},
     exists: true,
     owner: 'agent:opencode',
@@ -327,9 +327,14 @@ test('plan: new domains come after the deploy, with the DNS record to add', asyn
   const { parseSpec } = await spec();
   const { makePlan } = await plan();
   const s = parseSpec({ ...base, domains: ['shop.example.com', 'old.example.com'] }, ROOT);
-  const p = makePlan(s, await state({ domains: ['old.example.com'], liveCommit: C2 }), C1, 'agent:opencode');
+  const ip = { 'shop.example.com': { type: 'A' as const, value: '203.0.113.7', auto: false } };
+  const p = makePlan(s, await state({ domains: ['old.example.com'], liveCommit: C2, domainDns: ip }), C1, 'agent:opencode');
   assert.deepEqual(p.steps.map((x) => x.kind), ['deploy', 'domain']);
   assert.match(p.steps[1].text, /A record shop\.example\.com → 203\.0\.113\.7/);
+  // Through the tunnel the record is a CNAME the panel sets itself.
+  const tun = { 'shop.example.com': { type: 'CNAME' as const, value: 'abc.cfargotunnel.com', auto: true } };
+  const t = makePlan(s, await state({ domains: ['old.example.com'], liveCommit: C2, domainDns: tun }), C1, 'agent:opencode');
+  assert.match(t.steps[1].text, /CNAME shop\.example\.com → abc\.cfargotunnel\.com, set by the panel/);
   const taken = makePlan(s, await state({ domainTaken: { 'shop.example.com': 'blog' } }), C1, 'agent:opencode');
   assert.match(taken.blockers.join(), /attached to blog/);
 });
