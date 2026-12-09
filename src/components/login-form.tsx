@@ -57,7 +57,7 @@ export default function LoginForm({ server }: { server: string }) {
     'transition-[border-color,background-color,box-shadow] duration-200 ease-swift ' +
     'hover:border-white/[0.14] ' +
     'focus:outline-none focus:bg-white/[0.05] focus:border-accent-500/50 ' +
-    'focus:shadow-[0_0_0_4px_rgba(14,112,255,0.10)]';
+    'focus:shadow-[0_0_0_4px_rgba(67,97,238,0.18)]';
 
   return (
     <div className="min-h-screen bg-[#05080f] text-gray-200 grid place-items-center px-5 py-10 relative overflow-hidden">
@@ -70,7 +70,7 @@ export default function LoginForm({ server }: { server: string }) {
         />
         <div className="absolute inset-0 bg-gradient-to-b from-[#05080f] via-[#05080f]/30 to-transparent" />
         <div className="absolute left-1/2 bottom-[6%] -translate-x-1/2 w-[620px] h-[260px] max-w-[140vw] rounded-full
-                        bg-[radial-gradient(closest-side,rgba(255,140,60,0.35),transparent)] blur-2xl " />
+                        bg-[radial-gradient(closest-side,rgba(247,37,133,0.30),transparent)] blur-2xl " />
       </div>
 
       <div className="relative w-full max-w-[460px]">

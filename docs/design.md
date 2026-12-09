@@ -7,16 +7,44 @@ rule here and in code together.
 
 ## Brand
 
+### Colour
+
 | Token | Value | Use |
 |---|---|---|
-| Accent | `#0e70ff` (`accent-600`; `accent-400` `#4a97ff` on dark) | Links, the primary action, the active state, focus |
-| Ember | `#ff7a2f` (`ember-500`) | Only at the hot end of a burn gradient. Never for text or a control |
+| Accent | electric sapphire `#4361ee` (`accent-600`; `accent-400` `#6a83f1` on dark) | Links, the primary action, the active state, focus |
+| Hot end | neon pink `#f72585` (`neon-pink-500`) | Only at the hot end of a gradient. Never for text or a control |
 | Navy | `#05080f` (`gray-950`), cards `#0b1120` (`gray-900`) | Dark surfaces |
 | Neutrals | zinc: `gray-50` … `gray-600` | Text, lines and light surfaces |
-| Success | `#10b981` | Live, online, done |
+| Success | `#10b981` | Live, online, done (state colours stay green, amber and red) |
 
-The logo is the server mark in `src/components/logo.tsx` (`public/brand/icon.svg`
-on the website). In the top bar it is accent blue.
+### The spectrum
+
+Ten hues, from hot to cool. In `tailwind.config.ts` they follow Tailwind's
+order (100 light … 900 dark); the source palette numbered them the other way.
+
+| Name | 500 | Role |
+|---|---|---|
+| `neon-pink` | `#f72585` | Hot end of the burn, the sunrise in the art |
+| `raspberry-plum` | `#b5179e` | Between pink and purple; charts |
+| `indigo-bloom` | `#7209b7` | Middle of the burn; charts |
+| `ultrasonic-blue` | `#560bad` | Deep shadows in art |
+| `true-azure` | `#480ca8` | Deep shadows in art |
+| `vivid-royal` | `#3a0ca3` | Cool middle of the burn |
+| `bright-indigo` | `#3f37c9` | Charts |
+| `electric-sapphire` | `#4361ee` | The accent (as `accent-*`) |
+| `blue-energy` | `#4895ef` | Charts, info |
+| `sky-aqua` | `#4cc9f0` | Cool end of the burn, highlights in art |
+
+**The burn** runs aqua → sapphire → royal → indigo → neon pink
+(`#4cc9f0 #4361ee #3a0ca3 #7209b7 #f72585`). Use it as a gradient or a glow
+*inside* a surface, never as a shadow.
+
+**Charts** use, in order: sapphire, aqua, pink, indigo, plum.
+
+### Logo
+
+The server mark in `src/components/logo.tsx` (`public/brand/icon.svg` on the
+website). In the top bar it is accent sapphire.
 
 ## Type
 
@@ -60,7 +88,7 @@ Do not use arbitrary radii (`rounded-[30px]`). Do not make a text pill with
 
 ## Surfaces and texture
 
-- **Burn**: a gradient from navy through accent blue to ember. It is used for
+- **Burn**: the spectrum gradient (see Colour). It is used for
   the 2 px line across the top of the app (`.bp-burnline`), and as a soft glow
   *inside* a large surface (the empty states). Never under or around a
   surface.
@@ -69,7 +97,8 @@ Do not use arbitrary radii (`rounded-[30px]`). Do not make a text pill with
 - **Grid**: `.bp-backdrop` is a faint drafting grid behind the top of each
   page. The website uses the same grid in its hero.
 - **Artwork** comes from bit-graphics (the login horizon, the website's glass
-  core and horizons). Keep it in `public/images` as webp.
+  core and horizons), in the spectrum: sapphire glass and atmosphere, a neon
+  pink sunrise or rim light, an aqua edge. Keep it in `public/images` as webp.
 
 ## Motion
 

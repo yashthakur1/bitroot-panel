@@ -22,17 +22,17 @@
     --destructive-foreground: 0 0% 98%;
     --border: 240 5.9% 90%;
     --input: 240 5.9% 90%;
-    --ring: 215 100% 53%;
+    --ring: 229 83% 60%;
     --radius: 4px;
-    --chart-1: 215 100% 53%;
-    --chart-2: 160 84% 39%;
-    --chart-3: 22 100% 59%;
-    --chart-4: 231 100% 68%;
-    --chart-5: 35 100% 68%;
+    --chart-1: 229 83% 60%;
+    --chart-2: 194 85% 62%;
+    --chart-3: 333 93% 56%;
+    --chart-4: 276 91% 38%;
+    --chart-5: 309 77% 40%;
     /* brand, shared with bitpanel.bitroot.in */
-    --bp-accent: #0e70ff;
-    --bp-ember: #ff7a2f;
-    --bp-grid: rgba(14, 112, 255, 0.07);
+    --bp-accent: #4361ee;
+    --bp-hot: #f72585;
+    --bp-grid: rgba(67, 97, 238, 0.07);
   }
 
   .dark {
@@ -54,14 +54,14 @@
     --destructive-foreground: 0 0% 98%;
     --border: 223 35% 14%;
     --input: 223 35% 14%;
-    --ring: 215 100% 64%;
-    --chart-1: 215 100% 64%;
-    --chart-2: 160 70% 50%;
-    --chart-3: 22 100% 62%;
-    --chart-4: 231 100% 72%;
-    --chart-5: 35 100% 68%;
-    --bp-accent: #4a97ff;
-    --bp-grid: rgba(74, 151, 255, 0.08);
+    --ring: 229 83% 68%;
+    --chart-1: 229 83% 68%;
+    --chart-2: 194 85% 62%;
+    --chart-3: 333 93% 64%;
+    --chart-4: 276 89% 62%;
+    --chart-5: 309 76% 63%;
+    --bp-accent: #6a83f1;
+    --bp-grid: rgba(106, 131, 241, 0.09);
   }
 }
 
@@ -284,16 +284,17 @@
 }
 
 /* Brand layer -----------------------------------------------------------------
-   The same language as bitpanel.bitroot.in: a blue-to-ember burn, fine grain, a
+   The same language as bitpanel.bitroot.in: the spectrum burn (aqua, sapphire,
+   royal, indigo, neon pink), fine grain, a
    drafting grid, and small motions that answer what you do. Each is a class a
    component opts into, so nothing changes behind a page's back. */
 
-::selection { background: #0e70ff; color: #fff; }
+::selection { background: #4361ee; color: #fff; }
 
 /* The 2px burn line across the top of the app. */
 .bp-burnline {
   height: 2px;
-  background: linear-gradient(90deg, #0a2652 0%, #0e70ff 35%, #5b6cff 60%, #ff7a2f 100%);
+  background: linear-gradient(90deg, #4cc9f0 0%, #4361ee 30%, #3a0ca3 55%, #7209b7 75%, #f72585 100%);
   background-size: 200% 100%;
   animation: bp-burn-slide 12s ease-in-out infinite alternate;
 }
@@ -322,8 +323,8 @@
   height: 520px;
   pointer-events: none;
   background-image:
-    radial-gradient(40% 60% at 85% 0%, rgba(14, 112, 255, 0.10), transparent 70%),
-    radial-gradient(25% 40% at 100% 0%, rgba(255, 122, 47, 0.07), transparent 70%),
+    radial-gradient(40% 60% at 85% 0%, rgba(67, 97, 238, 0.11), transparent 70%),
+    radial-gradient(25% 40% at 100% 0%, rgba(247, 37, 133, 0.07), transparent 70%),
     linear-gradient(var(--bp-grid) 1px, transparent 1px),
     linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px);
   background-size: auto, auto, 28px 28px, 28px 28px;

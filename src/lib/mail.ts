@@ -96,7 +96,7 @@ export async function sendPanelCredentials(opts: {
   <p style="margin:0 0 1rem">Your BitPanel on <strong>${escape(server)}</strong> is set up.</p>
   <table style="border-collapse:collapse;font-size:14px;margin:0 0 1.25rem">
     <tr><td style="padding:4px 14px 4px 0;color:#6b7280">Address</td>
-        <td style="padding:4px 0"><a href="${escape(url)}" style="color:#0e70ff">${escape(url)}</a></td></tr>
+        <td style="padding:4px 0"><a href="${escape(url)}" style="color:#4361ee">${escape(url)}</a></td></tr>
     <tr><td style="padding:4px 14px 4px 0;color:#6b7280">Email</td>
         <td style="padding:4px 0">${escape(to)}</td></tr>
     <tr><td style="padding:4px 14px 4px 0;color:#6b7280">Password</td>
