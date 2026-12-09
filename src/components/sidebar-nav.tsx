@@ -141,7 +141,7 @@ export default function SidebarNav() {
   const pathname = usePathname();
 
   return (
-    <div className="w-full h-full bg-white dark:bg-gray-900">
+    <div className="w-full h-full">
       <div className="flex flex-col h-full py-3">
         {/* Create */}
         <nav className="px-2 space-y-1">
@@ -149,13 +149,13 @@ export default function SidebarNav() {
             <Link
               key={item.name}
               href={item.href}
-              className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
+              className={`group flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
                 item.match(pathname)
-                  ? 'bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-300 font-medium'
-                  : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
+                  ? 'bg-accent-50 dark:bg-accent-950/50 text-accent-700 dark:text-accent-300 font-medium'
+                  : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-900'
               }`}
             >
-              <span className="text-gray-400 dark:text-gray-500">{item.icon}</span>
+              <span className="text-gray-400 dark:text-gray-500 transition-transform duration-300 group-hover:rotate-90 group-hover:text-accent-600 dark:group-hover:text-accent-400">{item.icon}</span>
               {item.name}
             </Link>
           ))}
@@ -167,7 +167,7 @@ export default function SidebarNav() {
         <div className="flex-1 space-y-5">
           {GROUPS.map((group) => (
             <div key={group.title}>
-              <h3 className="px-5 mb-1 text-[10px] font-semibold uppercase tracking-widest text-gray-400 dark:text-gray-500">
+              <h3 className="px-5 mb-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-gray-400 dark:text-gray-500">
                 {group.title}
               </h3>
               <nav className="px-2 space-y-0.5">
@@ -175,17 +175,20 @@ export default function SidebarNav() {
                   <Link
                     key={item.name}
                     href={item.href}
-                    className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${
+                    className={`group relative flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-[background-color,color,transform] duration-200 ${
                       item.match(pathname)
-                        ? 'bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100 font-medium'
-                        : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800/60'
+                        ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 font-medium shadow-[0_1px_2px_rgba(9,9,11,0.06),0_0_0_1px_rgba(9,9,11,0.05)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.06),0_8px_20px_-12px_rgba(14,112,255,0.6)]'
+                        : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100/80 dark:hover:bg-gray-900/70 hover:translate-x-0.5'
                     }`}
                   >
+                    {item.match(pathname) && (
+                      <span aria-hidden className="absolute left-0 top-1/2 -translate-y-1/2 h-4 w-[3px] rounded-r-full bg-gradient-to-b from-accent-500 to-ember-500 bp-page" />
+                    )}
                     <span
                       className={
                         item.match(pathname)
                           ? 'text-accent-600 dark:text-accent-400'
-                          : 'text-gray-400 dark:text-gray-500'
+                          : 'text-gray-400 dark:text-gray-500 transition-colors group-hover:text-gray-600 dark:group-hover:text-gray-300'
                       }
                     >
                       {item.icon}

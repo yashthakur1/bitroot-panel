@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import animate from "tailwindcss-animate";
 
 export default {
     darkMode: ["class"],
@@ -21,6 +22,24 @@ export default {
         mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
       },
       colors: {
+        // The neutral scale every page uses (gray-* appears ~1900 times), set to
+        // the website's: zinc at the light end for text and lines, the login
+        // screen's navy at the dark end for surfaces. Changing it here restyles
+        // every page at once.
+        gray: {
+          50: '#fafafa',
+          100: '#f4f4f5',
+          200: '#e4e4e7',
+          300: '#d4d4d8',
+          400: '#a1a1aa',
+          500: '#71717a',
+          600: '#52525b',
+          700: '#2a3245',
+          800: '#171e30',
+          900: '#0b1120',
+          950: '#05080f',
+        },
+        ember: { 300: '#ffb35c', 400: '#ff9447', 500: '#ff7a2f' },
         // Brand accent (#0e70ff at 600) — referenced as accent-* everywhere.
         accent: {
           50: '#eff6ff',
@@ -96,5 +115,5 @@ export default {
       },
     }
   },
-  plugins: [require("tailwindcss-animate")],
+  plugins: [animate],
 } satisfies Config;

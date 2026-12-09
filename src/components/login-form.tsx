@@ -61,17 +61,16 @@ export default function LoginForm({ server }: { server: string }) {
 
   return (
     <div className="min-h-screen bg-[#05080f] text-gray-200 grid place-items-center px-5 py-10 relative overflow-hidden">
-      {/* Ambient light instead of artwork: two soft radials, no image to load,
-          nothing to go stale, and it scales to any viewport for free. */}
-      <div aria-hidden className="pointer-events-none absolute inset-0">
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2
-                        w-[820px] h-[820px] max-w-[160vw] max-h-[160vw] rounded-full
-                        bg-[radial-gradient(circle,rgba(14,112,255,0.16)_0%,rgba(14,112,255,0.05)_38%,transparent_68%)]
-                        blur-2xl" />
-        <div className="absolute left-1/2 bottom-[-22%] -translate-x-1/2
-                        w-[1100px] h-[620px] max-w-[190vw] rounded-full
-                        bg-[radial-gradient(ellipse,rgba(30,90,220,0.20)_0%,transparent_62%)]
-                        blur-3xl" />
+      {/* The horizon from bitpanel.bitroot.in (made with bit-graphics): the
+          sunrise sits under the card, the grid recedes below it. */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 bp-grain">
+        <div
+          className="absolute inset-0 opacity-95"
+          style={{ backgroundImage: 'url(/images/login-horizon.webp)', backgroundSize: 'cover', backgroundPosition: 'center bottom' }}
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#05080f] via-[#05080f]/30 to-transparent" />
+        <div className="absolute left-1/2 bottom-[6%] -translate-x-1/2 w-[620px] h-[260px] max-w-[140vw] rounded-full
+                        bg-[radial-gradient(closest-side,rgba(255,140,60,0.35),transparent)] blur-2xl " />
       </div>
 
       <div className="relative w-full max-w-[460px]">
@@ -85,7 +84,7 @@ export default function LoginForm({ server }: { server: string }) {
 
         <div
           className="relative rounded-[30px] px-7 sm:px-9 py-10
-                     bg-gradient-to-b from-white/[0.055] via-white/[0.02] to-white/[0.015]
+                     bg-[#070b16]/80 bg-gradient-to-b from-white/[0.055] via-white/[0.02] to-white/[0.015]
                      border border-white/[0.08]
                      shadow-[0_1px_0_0_rgba(255,255,255,0.06)_inset,0_40px_80px_-32px_rgba(0,0,0,0.9)]
                      backdrop-blur-xl animate-rise"

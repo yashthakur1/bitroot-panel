@@ -104,16 +104,18 @@ export function FeatureEmpty({
 
   return (
     <section
-      className="fade-in-up relative overflow-hidden rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/70 grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]"
+      className="fade-in-up bp-grain relative overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/70 grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] shadow-[0_1px_2px_rgba(9,9,11,0.04)] dark:shadow-[0_30px_60px_-40px_rgba(14,112,255,0.55)]"
     >
-      <div className={`flex flex-col justify-center gap-5 px-5 py-7 sm:px-10 sm:py-12 ${hidden ? 'md:col-span-2' : ''}`}>
+      {/* the burn: a blue-to-ember glow rising from the bottom left */}
+      <div aria-hidden className="pointer-events-none absolute -left-24 -bottom-40 w-[520px] h-[340px] rounded-full bg-[radial-gradient(closest-side,rgba(14,112,255,0.22),rgba(255,122,47,0.10)_55%,transparent)] dark:bg-[radial-gradient(closest-side,rgba(14,112,255,0.35),rgba(255,122,47,0.16)_55%,transparent)] blur-2xl" />
+      <div className={`relative flex flex-col justify-center gap-5 px-5 py-7 sm:px-10 sm:py-12 ${hidden ? 'md:col-span-2' : ''}`}>
         {badge && (
           <span className="sm:ml-10 self-start inline-flex items-center text-[10px] font-mono uppercase tracking-widest text-gray-500 dark:text-gray-400 border border-gray-300 dark:border-gray-700 rounded px-1.5 py-0.5">
             {badge}
           </span>
         )}
         <div className="flex items-start gap-3">
-          <Icon size={28} strokeWidth={1.5} className="shrink-0 mt-0.5 text-gray-800 dark:text-gray-200" />
+          <Icon size={28} strokeWidth={1.5} className="shrink-0 mt-0.5 text-accent-600 dark:text-accent-400" />
           <h2
             className="text-2xl sm:text-3xl font-display font-medium tracking-tight text-gray-900 dark:text-gray-50"
             style={{ textWrap: 'balance' }}
