@@ -7,7 +7,7 @@ import { ControlError } from '@/lib/control';
 
 export const dynamic = 'force-dynamic';
 
-// bp up --plan: what would change. Changes nothing, so it is a POST only
+// bitp up --plan: what would change. Changes nothing, so it is a POST only
 // because the spec travels in the body.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   try {

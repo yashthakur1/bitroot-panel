@@ -1,4 +1,4 @@
-// Shared parts of the /api/v1 routes that bp calls.
+// Shared parts of the /api/v1 routes that bitp calls.
 
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
@@ -17,7 +17,7 @@ export async function requireCaller(): Promise<Caller> {
   return c;
 }
 
-/** Errors bp can show as they are: what was wrong, and what to do. */
+/** Errors bitp can show as they are: what was wrong, and what to do. */
 export function bpFail(e: unknown) {
   if (e instanceof ValidationError || e instanceof EnvFormatError) {
     return NextResponse.json({ error: e.message }, { status: 400 });
@@ -26,7 +26,7 @@ export function bpFail(e: unknown) {
 }
 
 /**
- * The answer when a change needs a person first. bp asks for the approval
+ * The answer when a change needs a person first. bitp asks for the approval
  * itself (POST /api/v1/approvals), waits, and repeats the call with its id.
  */
 export function approvalRequired(approval: { action: string; target: string; summary: string }, extra: object = {}) {

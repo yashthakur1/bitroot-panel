@@ -10,7 +10,7 @@ import { assertEnvKey, assertEnvValue, assertName } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 
-// bp env list: key names only. Values are never sent back.
+// bitp env list: key names only. Values are never sent back.
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   try {
     await requireCaller();
@@ -26,14 +26,14 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ nam
   }
 }
 
-// bp env set / unset. Values arrive in the JSON body, which bp reads from
-// stdin, so they are never in a command line. For an app bp has not created
-// yet, they wait until `bp up` creates it.
+// bitp env set / unset. Values arrive in the JSON body, which bitp reads from
+// stdin, so they are never in a command line. For an app bitp has not created
+// yet, they wait until `bitp up` creates it.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   try {
     const c = await requireCaller();
     const name = assertName((await params).name);
-    if (RESERVED.has(name)) throw new ControlError(`${name} is part of the server itself; bp cannot manage it`);
+    if (RESERVED.has(name)) throw new ControlError(`${name} is part of the server itself; bitp cannot manage it`);
     const body = await req.json();
     if (!Array.isArray(body.vars) || body.vars.length === 0 || body.vars.length > 100) {
       throw new ControlError('vars: a list of 1 to 100 {key, value} items (value null removes the key)');

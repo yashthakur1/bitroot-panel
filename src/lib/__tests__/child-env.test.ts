@@ -1,4 +1,4 @@
-// A bp test app on the server came up with PORT=3210 and every token in the
+// A bitp test app on the server came up with PORT=3210 and every token in the
 // panel's .env: the panel ran `project deploy` and `pm2 restart --update-env`
 // with its own environment, and pm2 copies the caller's environment into the
 // app. An agent's app could have printed the Cloudflare token.

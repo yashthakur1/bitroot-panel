@@ -4,6 +4,7 @@
   "description": "BitPanel: the installer, and bp, the command line that makes apps live on a BitPanel server",
   "bin": {
     "bitpanel": "index.js",
+    "bitp": "bp.js",
     "bp": "bp.js"
   },
   "type": "module",

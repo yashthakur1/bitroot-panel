@@ -12,7 +12,7 @@ import { assertName, shq } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 
-// bp status <app>. Env values are never returned, only key names.
+// bitp status <app>. Env values are never returned, only key names.
 export async function GET(_req: Request, { params }: { params: Promise<{ name: string }> }) {
   try {
     await requireCaller();
@@ -47,14 +47,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ name: s
   }
 }
 
-// bp remove: stop the app and take it off the server: pm2, port, tunnel route,
+// bitp remove: stop the app and take it off the server: pm2, port, tunnel route,
 // custom domains and its owner record. Files, releases and databases are kept,
 // so a mistake can be undone by hand. An agent always needs a person for this.
 export async function DELETE(req: Request, { params }: { params: Promise<{ name: string }> }) {
   try {
     const c = await requireCaller();
     const name = assertName((await params).name);
-    if (RESERVED.has(name)) throw new ControlError(`${name} is part of the server itself; bp cannot manage it`);
+    if (RESERVED.has(name)) throw new ControlError(`${name} is part of the server itself; bitp cannot manage it`);
     const body = await req.json().catch(() => ({}));
     const s = await readAppState(name);
     if (!s.exists) return NextResponse.json({ error: `no app called ${name}` }, { status: 404 });
@@ -66,7 +66,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ name:
 
     const tool = await toolFor(name);
     const r = await run(`${tool} remove ${shq(name)} 2>&1`, 120_000);
-    // Kept, but out of the way: bp tells an app exists by its folder, so a
+    // Kept, but out of the way: bitp tells an app exists by its folder, so a
     // folder left in place would keep the app "alive" and block its name.
     const kept = r.ok
       ? await run(
@@ -87,7 +87,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ name:
     await syncSite(name, 0); // no domains left: drops the route (tunnel block or Traefik file)
     for (const d of gone) await releaseDomainDns(d);
     forgetAppOwner(name);
-    audit({ actor: c.actor, tokenId: c.tokenId, method: 'BP-REMOVE', path: `bp ${name}`, detail: r.ok ? 'removed' : 'remove failed', ip: null });
+    audit({ actor: c.actor, tokenId: c.tokenId, method: 'BP-REMOVE', path: `bitp ${name}`, detail: r.ok ? 'removed' : 'remove failed', ip: null });
     const where = kept?.ok ? kept.output.trim().split('\n').pop() : null;
     return NextResponse.json(
       { ok: r.ok, output: r.output, kept: [where ? `files in ${where}` : 'files in ~/apps', 'databases'] },

@@ -8,7 +8,7 @@ import { ControlError } from '@/lib/control';
 
 export const dynamic = 'force-dynamic';
 
-// bp up: make the server match bitpanel.json. The plan is worked out again
+// bitp up: make the server match bitpanel.json. The plan is worked out again
 // here rather than trusted from the client, and an approval covers exactly
 // the plan it was given for: if anything changed since, it no longer fits.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {

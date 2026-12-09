@@ -193,7 +193,7 @@ prune_releases() {
     done
 }
 
-# DEPLOY_REF pins a deploy to one commit (bp sends the commit it planned), the
+# DEPLOY_REF pins a deploy to one commit (bitp sends the commit it planned), the
 # same rules as `project`: fast-forward to exactly that commit or stop.
 pull_checkout() {
   local dir="$1" want head

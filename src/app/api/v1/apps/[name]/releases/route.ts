@@ -7,7 +7,7 @@ import { assertName, shq } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 
-// bp releases: the builds kept on disk, newest first, and which one is live.
+// bitp releases: the builds kept on disk, newest first, and which one is live.
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   try {
     await requireCaller();

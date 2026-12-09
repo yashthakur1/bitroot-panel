@@ -1,6 +1,6 @@
-// bp on a laptop: the panel is another machine (over Tailscale), so it cannot
+// bitp on a laptop: the panel is another machine (over Tailscale), so it cannot
 // read a folder here. These run the real cli/bp.js against a small HTTP server
-// that records what bp sends, and check the npm package ships bp.
+// that records what bitp sends, and check the npm package ships bp.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -39,7 +39,7 @@ async function withPanel(fn: (url: string, got: Array<{ path: string; body: Reco
       res.end(JSON.stringify({ plan: { app: 'shop', steps: [], blockers: [], approval: null, hash: 'x' } }));
     });
   });
-  // bp counts only 127.0.0.1, localhost and ::1 as this machine, so the
+  // bitp counts only 127.0.0.1, localhost and ::1 as this machine, so the
   // IPv4-mapped address reaches this test server but looks like another host.
   await new Promise<void>((r) => server.listen(0, '::', r));
   try {
@@ -139,9 +139,10 @@ test('on the server itself, "." stays the local folder', async () => {
   }
 });
 
-test('the bitpanel npm package ships bp as a command', () => {
+test('the bitpanel npm package ships bitp as a command', () => {
   const pkg = JSON.parse(readFileSync(join(process.cwd(), 'cli', 'package.json'), 'utf8'));
-  assert.equal(pkg.bin.bp, 'bp.js');
+  assert.equal(pkg.bin.bitp, 'bp.js');
+  assert.equal(pkg.bin.bp, 'bp.js', 'bp stays as an alias');
   assert.ok(pkg.files.includes('bp.js'));
   // The plain listing, not --json: its shape differs between npm versions.
   const packed = spawnSync('npm', ['pack', '--dry-run'], { cwd: join(process.cwd(), 'cli'), encoding: 'utf8' });

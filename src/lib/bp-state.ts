@@ -18,7 +18,7 @@ export function projectsRoot(): string {
 }
 
 // Secrets set before their app exists wait here, readable only by this user,
-// until `bp up` creates the app and moves them into its .env.
+// until `bitp up` creates the app and moves them into its .env.
 const PENDING = '"$HOME/.config/bitroot-panel/pending-env"';
 
 const b64 = (s: string) => Buffer.from(s, 'base64').toString('utf8');
@@ -97,11 +97,11 @@ export async function readAppState(name: string, wanted?: Pick<BpSpec, 'database
   };
 }
 
-// The first line names who set them. Only that actor's `bp up` may move them
+// The first line names who set them. Only that actor's `bitp up` may move them
 // into the new app, so an agent cannot plant values in someone else's app.
 const byLine = (actor: string) => `# set by ${actor}`;
 
-/** Stores secret values for an app that bp has not created yet. */
+/** Stores secret values for an app that bitp has not created yet. */
 export async function writePendingSecrets(
   name: string,
   changes: Array<{ key: string; value: string | null }>,

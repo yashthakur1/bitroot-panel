@@ -445,8 +445,11 @@ done
 if sudo -n true 2>/dev/null; then
 	sudo install -d -m 755 /usr/local/lib/bitpanel
 	sudo install -m 644 "$APP_DIR/cli/bp.js" /usr/local/lib/bitpanel/bp.js
-	printf '#!/bin/sh\nexec node /usr/local/lib/bitpanel/bp.js "$@"\n' | sudo tee /usr/local/bin/bp >/dev/null
-	sudo chmod 755 /usr/local/bin/bp
+	# bitp is the name; bp stays as an alias so older scripts and agents keep working.
+	for c in bitp bp; do
+		printf '#!/bin/sh\nexec node /usr/local/lib/bitpanel/bp.js "$@"\n' | sudo tee "/usr/local/bin/$c" >/dev/null
+		sudo chmod 755 "/usr/local/bin/$c"
+	done
 fi
 [ -f "$HOME/bin/ports.conf" ] || printf '# name=port, one per line. A leading underscore reserves a port\n# without listing it as a service.\n' > "$HOME/bin/ports.conf"
 # Test the file, not the running PATH. Those are different questions, and asking

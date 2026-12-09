@@ -1,18 +1,18 @@
 {
   "$schema": "https://opencode.ai/config.json",
   // BitPanel agent kit. The agent changes what runs on this server only through
-  // `bp`, which the panel checks, records and, for apps the agent did not
+  // `bitp`, which the panel checks, records and, for apps the agent did not
   // create, sends to a person for approval.
   //
   // These are deny rules, so they hold even when a session approves everything
-  // else (--auto). The last matching rule wins: the `bp` allow comes after the
-  // ~/bin deny, and the bp login/adopt denies after that.
+  // else (--auto). The last matching rule wins: the `bitp` allow comes after the
+  // ~/bin deny, and the bitp login/adopt denies after that.
   //
   // This is a fence for an agent that follows rules, not a wall: OpenCode still
   // runs as the same Linux user as the panel. The wall is build step 4, its own
   // user.
   "permissions": [
-    // Service and system tools: use bp instead.
+    // Service and system tools: use bitp instead.
     { "action": "shell", "resource": "pm2 *", "effect": "deny" },
     { "action": "shell", "resource": "project *", "effect": "deny" },
     { "action": "shell", "resource": "static-site *", "effect": "deny" },
@@ -45,8 +45,11 @@
     { "action": "shell", "resource": "~/apps/*", "effect": "deny" },
     { "action": "shell", "resource": "/home/ubuntu/.opencode/bin/*", "effect": "deny" },
 
-    // bp is the way in. Signing in and changing owners are for people.
+    // bitp (or its alias bp) is the way in. Signing in and changing owners are for people.
+    { "action": "shell", "resource": "bitp *", "effect": "allow" },
     { "action": "shell", "resource": "bp *", "effect": "allow" },
+    { "action": "shell", "resource": "bitp login *", "effect": "deny" },
+    { "action": "shell", "resource": "bitp adopt *", "effect": "deny" },
     { "action": "shell", "resource": "bp login *", "effect": "deny" },
     { "action": "shell", "resource": "bp adopt *", "effect": "deny" },
 

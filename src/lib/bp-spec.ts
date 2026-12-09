@@ -1,11 +1,11 @@
-// bitpanel.json: what one app should look like on this server. `bp up` sends it
+// bitpanel.json: what one app should look like on this server. `bitp up` sends it
 // here, and the panel makes the server match it.
 //
-// The panel validates it again even though bp already did: the file comes from
+// The panel validates it again even though bitp already did: the file comes from
 // a project folder an agent writes, so nothing in it is trusted.
 //
 // Values in `env` are meant to be committed to git. Secrets are listed by NAME
-// only, in `secrets`; their values are set with `bp env set`, which reads them
+// only, in `secrets`; their values are set with `bitp env set`, which reads them
 // from stdin, so they never land in the file, in git, or in a command line.
 
 import { NAME_RE } from './control';
@@ -27,7 +27,7 @@ export interface BpSpec {
   type: 'service' | 'static';
   /** static only: the build output folder inside the repo. */
   out: string;
-  /** A git URL, or an absolute path to a local repo (bp resolves "."). */
+  /** A git URL, or an absolute path to a local repo (bitp resolves "."). */
   source: string;
   branch: string;
   root: string;
@@ -44,7 +44,7 @@ export interface BpSpec {
   databases: BpDatabase[];
   /** Custom domains, served through Traefik with a certificate. */
   domains: string[];
-  /** Clone a private repo over ssh with this app's own deploy key (bp deploy-key). */
+  /** Clone a private repo over ssh with this app's own deploy key (bitp deploy-key). */
   deployKey: boolean;
 }
 
@@ -136,7 +136,7 @@ export function parseSpec(input: unknown, projectsRoot: string): BpSpec {
   if (typeof o.name !== 'string' || !NAME_RE.test(o.name)) {
     throw new ValidationError('name: lowercase letters, digits and dashes, up to 32');
   }
-  if (RESERVED.has(o.name)) throw new ValidationError(`${o.name} is part of the server itself; bp cannot manage it`);
+  if (RESERVED.has(o.name)) throw new ValidationError(`${o.name} is part of the server itself; bitp cannot manage it`);
   const type = o.type ?? 'service';
   if (type !== 'service' && type !== 'static') throw new ValidationError('type must be "service" or "static"');
   if (type === 'static') {
@@ -170,7 +170,7 @@ export function parseSpec(input: unknown, projectsRoot: string): BpSpec {
   if (o.env !== undefined) {
     for (const [k, v] of Object.entries(obj(o.env, 'env'))) {
       const key = assertEnvKey(k);
-      if (secrets.includes(key)) throw new ValidationError(`${key} is in both env and secrets; secrets are set with bp env set`);
+      if (secrets.includes(key)) throw new ValidationError(`${key} is in both env and secrets; secrets are set with bitp env set`);
       if (typeof v !== 'string') throw new ValidationError(`env ${key} must be a string`);
       env[key] = assertEnvValue(v);
     }

@@ -1,4 +1,4 @@
-// The rules for bp's one-off operations on an app: rollback and remove. Pure,
+// The rules for bitp's one-off operations on an app: rollback and remove. Pure,
 // so they are tested without a server.
 
 import { isAgent } from './control';
@@ -28,9 +28,9 @@ export function rollbackTarget(releases: Release[], wanted?: string): { id: stri
   if (!releases.length) return { error: 'this app keeps no releases. Rollback needs "releases": true in bitpanel.json' };
   const live = releases.find((r) => r.current);
   if (wanted !== undefined) {
-    if (!RELEASE_ID.test(wanted)) return { error: 'that is not a release id; see bp releases' };
+    if (!RELEASE_ID.test(wanted)) return { error: 'that is not a release id; see bitp releases' };
     const r = releases.find((x) => x.id === wanted);
-    if (!r) return { error: `release ${wanted} is not kept; see bp releases` };
+    if (!r) return { error: `release ${wanted} is not kept; see bitp releases` };
     if (r.current) return { error: `${wanted} is already live` };
     return { id: wanted };
   }
@@ -39,7 +39,7 @@ export function rollbackTarget(releases: Release[], wanted?: string): { id: stri
   return before ? { id: before.id } : { error: 'there is no earlier release kept' };
 }
 
-/** A rollback changes what runs: the same owner rule as bp up. */
+/** A rollback changes what runs: the same owner rule as bitp up. */
 export function rollbackApproval(app: string, id: string, actor: string, owner: string | null) {
   return needsApproval(actor, { exists: true, owner })
     ? {

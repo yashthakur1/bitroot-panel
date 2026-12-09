@@ -6,7 +6,7 @@ import { run } from '@/lib/runner';
 
 export const dynamic = 'force-dynamic';
 
-// bp status with no app: every app pm2 runs, with its owner.
+// bitp status with no app: every app pm2 runs, with its owner.
 export async function GET() {
   try {
     await requireCaller();

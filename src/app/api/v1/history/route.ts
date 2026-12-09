@@ -5,7 +5,7 @@ import { assertName } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 
-// bp history [app]: the audit log, newest first, optionally for one app.
+// bitp history [app]: the audit log, newest first, optionally for one app.
 export async function GET(req: NextRequest) {
   try {
     await requireCaller();
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
     if (app) {
       const name = assertName(app);
       const hit = (s: string | null) =>
-        !!s && (s === name || s === `bp ${name}` || s.includes(`/apps/${name}/`) || s.endsWith(`/apps/${name}`) || s.includes(` ${name}@`) || s.startsWith(`${name}@`) || s.includes(`/projects/${name}`));
+        !!s && (s === name || s === `bitp ${name}` || s === `bp ${name}` || s.includes(`/apps/${name}/`) || s.endsWith(`/apps/${name}`) || s.includes(` ${name}@`) || s.startsWith(`${name}@`) || s.includes(`/projects/${name}`));
       entries = entries.filter((e) => hit(e.path) || hit(e.detail)).slice(0, limit);
     }
     return NextResponse.json({ entries });

@@ -4,7 +4,7 @@ import { getToken } from '@/lib/control';
 
 export const dynamic = 'force-dynamic';
 
-// The first thing `bp` asks: does this token work, and who does it act as.
+// The first thing `bitp` asks: does this token work, and who does it act as.
 export async function GET() {
   const c = await caller();
   if (!c) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });

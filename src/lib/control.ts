@@ -6,7 +6,7 @@
 // log names them. One file also means one thing to back up.
 //
 // Two kinds of token:
-//  - personal: acts as its owner, on every route the owner can use. For `bp`
+//  - personal: acts as its owner, on every route the owner can use. For `bitp`
 //    on a laptop and for CI.
 //  - agent: acts as `agent:<name>`, an identity that is not an account. It may
 //    only call /api/v1/, and only from this machine. Anything risky it does
@@ -388,8 +388,8 @@ export function consumeApproval(id: string, actor: string, action: string, targe
 
 // ─── app owners ──────────────────────────────────────────────────────────────
 //
-// Who an app belongs to: the actor that created it through bp, or one a person
-// named later (bp adopt). An agent works freely on its own apps and asks first
+// Who an app belongs to: the actor that created it through bitp, or one a person
+// named later (bitp adopt). An agent works freely on its own apps and asks first
 // for anyone else's. Apps made before owners were recorded have none, and so
 // count as someone else's.
 

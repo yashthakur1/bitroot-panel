@@ -83,7 +83,7 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(new URL('/setup', req.url));
   }
 
-  // A BitPanel token, for `bp`, CI and agents. Checked before the browser
+  // A BitPanel token, for `bitp`, CI and agents. Checked before the browser
   // credentials, so a token request is judged by its token alone.
   const gate = tokenGate(req.headers, pathname);
   if (gate.kind === 'deny') return NextResponse.json({ error: gate.error }, { status: gate.status });

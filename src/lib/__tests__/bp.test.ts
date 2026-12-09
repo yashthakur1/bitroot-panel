@@ -1,4 +1,4 @@
-// bp: the bitpanel.json checks, the planner and who must approve what, and the
+// bitp: the bitpanel.json checks, the planner and who must approve what, and the
 // project script's new parts (pinned commits, settings, live commit) run
 // against a real git repo in a temporary folder.
 import { test, before } from 'node:test';
@@ -40,7 +40,7 @@ test('a local source must be a project folder inside the projects root', async (
   assert.equal(parseSpec({ ...base, source: 'https://github.com/o/r.git' }, ROOT).source, 'https://github.com/o/r.git');
 });
 
-test('the server’s own apps cannot be managed with bp', async () => {
+test('the server’s own apps cannot be managed with bitp', async () => {
   const { parseSpec } = await spec();
   for (const name of ['bitroot-panel', 'nginx', 'cloudflared', 'postgres']) {
     assert.throws(() => parseSpec({ ...base, name }, ROOT), /part of the server/, name);
@@ -138,7 +138,7 @@ test('missing secrets, another source and another port block the plan with what 
   const { makePlan } = await plan();
   const s = parseSpec({ ...base, secrets: ['STRIPE_KEY'], port: 4000 }, ROOT);
   const p = makePlan(s, await state({ source: 'https://github.com/o/other.git' }), C2, 'agent:opencode');
-  assert.ok(p.blockers.some((b) => b.includes('bp env set STRIPE_KEY')));
+  assert.ok(p.blockers.some((b) => b.includes('bitp env set STRIPE_KEY')));
   assert.ok(p.blockers.some((b) => b.includes('deploys from https://github.com/o/other.git')));
   assert.ok(p.blockers.some((b) => b.includes('port 3700')));
   const ok = makePlan(parseSpec({ ...base, secrets: ['STRIPE_KEY'] }, ROOT), await state({ pendingSecrets: ['STRIPE_KEY'], exists: false, owner: null, source: null }), C2, 'agent:opencode');
@@ -312,7 +312,7 @@ test('plan: a new database is created once, then only linked', async () => {
   assert.equal(linked.steps.length, 0);
 });
 
-test('plan: bp will not take over a database it did not make for the app', async () => {
+test('plan: bitp will not take over a database it did not make for the app', async () => {
   const { parseSpec } = await spec();
   const { makePlan } = await plan();
   const s = parseSpec({ ...base, databases: ['main'] }, ROOT);

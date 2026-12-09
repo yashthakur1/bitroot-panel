@@ -9,13 +9,13 @@ import { assertName, shq } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 
-// bp rollback: serve a kept release again. The release is resolved first, so
+// bitp rollback: serve a kept release again. The release is resolved first, so
 // an approval names the exact release, not "the one before".
 export async function POST(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   try {
     const c = await requireCaller();
     const name = assertName((await params).name);
-    if (RESERVED.has(name)) throw new ControlError(`${name} is part of the server itself; bp cannot manage it`);
+    if (RESERVED.has(name)) throw new ControlError(`${name} is part of the server itself; bitp cannot manage it`);
     const body = await req.json().catch(() => ({}));
     const tool = await toolFor(name);
     const releases = parseReleases((await run(`${tool} releases ${shq(name)} 2>/dev/null`, 30_000)).output);
@@ -26,7 +26,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ nam
     if (approval && !spendApproval(body.approval, c, approval.action, approval.target)) {
       return approvalRequired(approval, { release: t.id });
     }
-    audit({ actor: c.actor, tokenId: c.tokenId, method: 'BP-ROLLBACK', path: `bp ${name}`, detail: `to ${t.id}`, ip: null });
+    audit({ actor: c.actor, tokenId: c.tokenId, method: 'BP-ROLLBACK', path: `bitp ${name}`, detail: `to ${t.id}`, ip: null });
     return new Response(runStream(`${tool} rollback ${shq(name)} ${shq(t.id)}`), {
       headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' },
     });

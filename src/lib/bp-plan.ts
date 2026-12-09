@@ -1,4 +1,4 @@
-// What `bp up` would change, worked out from the wanted state (bitpanel.json)
+// What `bitp up` would change, worked out from the wanted state (bitpanel.json)
 // and what the server has now. Pure, so every rule here is tested without a
 // server; bp-state.ts reads the real state and bp-apply.ts carries a plan out.
 
@@ -22,7 +22,7 @@ export interface AppState {
   port: number | null;
   /** Current .env values. Compared here, never sent back to a client. */
   env: Record<string, string>;
-  /** Secret values set with bp env set before the app existed. */
+  /** Secret values set with bitp env set before the app existed. */
   pendingSecrets: string[];
   liveCommit: string | null;
   /** Whether the panel's PostgreSQL is set up and running. */
@@ -62,7 +62,7 @@ export interface Plan {
 const short = (c: string | null) => (c ? c.slice(0, 7) : 'nothing');
 
 export function ownerLabel(owner: string | null): string {
-  return owner ?? 'nobody recorded (made before bp)';
+  return owner ?? 'nobody recorded (made before bitp)';
 }
 
 /**
@@ -131,7 +131,7 @@ function serviceSteps(spec: BpSpec, state: AppState, commit: string, steps: Step
   } else if (state.source !== spec.source) {
     blockers.push(
       `${spec.name} deploys from ${state.source ?? 'an unknown source'}, not ${spec.source}. ` +
-        'Changing the source is not supported by bp yet; use the same source, or pick another name.',
+        'Changing the source is not supported by bitp yet; use the same source, or pick another name.',
     );
   }
 
@@ -150,7 +150,7 @@ function serviceSteps(spec: BpSpec, state: AppState, commit: string, steps: Step
   }
 
   if (state.exists && spec.port !== 'auto' && state.port !== null && state.port !== spec.port) {
-    blockers.push(`${spec.name} runs on port ${state.port}; changing the port is not supported by bp yet. Use "port": "auto" or ${state.port}.`);
+    blockers.push(`${spec.name} runs on port ${state.port}; changing the port is not supported by bitp yet. Use "port": "auto" or ${state.port}.`);
   }
 
   if (state.releases !== spec.releases) {
@@ -161,16 +161,16 @@ function serviceSteps(spec: BpSpec, state: AppState, commit: string, steps: Step
   if (changed.length) steps.push({ kind: 'env', text: `set env ${changed.join(', ')}`, keys: changed });
 
   const missing = spec.secrets.filter((k) => !(k in state.env) && !state.pendingSecrets.includes(k));
-  for (const k of missing) blockers.push(`secret ${k} is not set. Run: bp env set ${k}`);
+  for (const k of missing) blockers.push(`secret ${k} is not set. Run: bitp env set ${k}`);
 
-  // A database is made once and then only linked by its env key. bp never drops
+  // A database is made once and then only linked by its env key. bitp never drops
   // one: taking it out of bitpanel.json leaves it, and its data, where it is.
   const newDbs = spec.databases.filter((d) => !(d.envKey in state.env));
   for (const d of newDbs) {
     if (state.databases[d.db]) {
       blockers.push(
         `database ${d.db} exists already, but ${spec.name} has no ${d.envKey}. ` +
-          `bp will not take over a database it did not make for this app; set ${d.envKey} with bp env set, or ask a person.`,
+          `bitp will not take over a database it did not make for this app; set ${d.envKey} with bitp env set, or ask a person.`,
       );
     } else if (!state.pgReady) {
       blockers.push('PostgreSQL is not set up on this server. A person can set it up in the panel: Databases.');
@@ -214,10 +214,10 @@ function staticSteps(spec: BpSpec, state: AppState, commit: string, steps: Step[
     blockers.push(`${spec.name} builds from ${state.source ?? 'an unknown source'}, not ${spec.source}. Use the same source, or pick another name.`);
   }
   if (spec.port !== 'auto' && state.port !== null && state.port !== spec.port) {
-    blockers.push(`${spec.name} is served on port ${state.port}; changing the port is not supported by bp yet. Use "port": "auto" or ${state.port}.`);
+    blockers.push(`${spec.name} is served on port ${state.port}; changing the port is not supported by bitp yet. Use "port": "auto" or ${state.port}.`);
   }
   if (spec.out === '.' && state.out !== '.') {
-    blockers.push(`changing the output folder of ${spec.name} to "." (no build) is not supported by bp; a person can change it in the panel`);
+    blockers.push(`changing the output folder of ${spec.name} to "." (no build) is not supported by bitp; a person can change it in the panel`);
   } else if (state.build !== spec.build || state.out !== spec.out) {
     const parts: string[] = [];
     if (state.build !== spec.build) parts.push(`build "${state.build}" → "${spec.build}"`);

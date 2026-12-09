@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// bp — make apps live on a BitPanel server from a bitpanel.json file.
+// bitp — make apps live on a BitPanel server from a bitpanel.json file.
 //
 // A thin client: the panel checks the token, records who owns each app, keeps
-// the audit log and asks a person before risky changes. bp reads the file,
+// the audit log and asks a person before risky changes. bitp reads the file,
 // talks to the panel's /api/v1, and shows what happened. No dependencies.
 //
-// The token comes from BP_TOKEN or ~/.config/bitpanel/token (bp login).
-// The panel address from BP_URL, then `bp login --url` (saved in
+// The token comes from BP_TOKEN or ~/.config/bitpanel/token (bitp login).
+// The panel address from BP_URL, then `bitp login --url` (saved in
 // ~/.config/bitpanel/config.json), then this machine's panel.
 //
 // On a laptop the panel is another machine, reached over Tailscale: there the
@@ -88,7 +88,7 @@ function assertSafeUrl(raw) {
   try {
     u = new URL(raw);
   } catch {
-    fail(`the panel address is not a URL: ${raw}`, 'for example: bp login --url http://my-server:3210', USAGE);
+    fail(`the panel address is not a URL: ${raw}`, 'for example: bitp login --url http://my-server:3210', USAGE);
   }
   if (u.protocol === 'https:') return;
   if (u.protocol !== 'http:') fail('the panel address must start with http:// or https://', null, USAGE);
@@ -124,7 +124,7 @@ function token() {
 async function api(method, path, body, { raw = false } = {}) {
   assertSafeUrl(panelUrl());
   const t = token();
-  if (!t) fail('no token', 'run: bp login   (or set BP_TOKEN)', AUTH);
+  if (!t) fail('no token', 'run: bitp login   (or set BP_TOKEN)', AUTH);
   let res;
   try {
     res = await fetch(panelUrl() + path, {
@@ -137,7 +137,7 @@ async function api(method, path, body, { raw = false } = {}) {
   }
   if (raw && res.ok && (res.headers.get('content-type') ?? '').startsWith('text/plain')) return { res };
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401) fail(data.error ?? 'the token was refused', 'run: bp login   with a valid token', AUTH);
+  if (res.status === 401) fail(data.error ?? 'the token was refused', 'run: bitp login   with a valid token', AUTH);
   return { res, data };
 }
 
@@ -150,7 +150,7 @@ function git(dir, ...args) {
 function readSpec() {
   const dir = resolve(opt('--dir', '.'));
   const file = resolve(dir, opt('--file', FILE));
-  if (!existsSync(file)) fail(`no ${FILE} in ${dir}`, 'run: bp init', USAGE);
+  if (!existsSync(file)) fail(`no ${FILE} in ${dir}`, 'run: bitp init', USAGE);
   let spec;
   try {
     spec = JSON.parse(readFileSync(file, 'utf8'));
@@ -262,14 +262,14 @@ async function stream(res) {
 // ─── commands ────────────────────────────────────────────────────────────────
 
 async function cmdLogin() {
-  // bp login --url http://my-server:3210 : a panel on another machine, over Tailscale.
+  // bitp login --url http://my-server:3210 : a panel on another machine, over Tailscale.
   const url = opt('--url', null);
   if (url !== null) {
     let u;
     try {
       u = new URL(url);
     } catch {
-      fail('that is not a URL', 'for example: bp login --url http://my-server:3210', USAGE);
+      fail('that is not a URL', 'for example: bitp login --url http://my-server:3210', USAGE);
     }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') fail('the URL must start with http:// or https://', null, USAGE);
     process.env.BP_URL = u.origin;
@@ -313,9 +313,9 @@ function detect(dir) {
 async function cmdInit() {
   const dir = resolve(opt('--dir', '.'));
   const file = join(dir, FILE);
-  if (existsSync(file) && !flags.has('--force')) fail(`${FILE} already exists`, `edit it, or run: bp init --force`, USAGE);
+  if (existsSync(file) && !flags.has('--force')) fail(`${FILE} already exists`, `edit it, or run: bitp init --force`, USAGE);
   const name = (words[1] ?? basename(dir)).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
-  if (!name) fail('could not make an app name from the folder name', 'run: bp init <name>', USAGE);
+  if (!name) fail('could not make an app name from the folder name', 'run: bitp init <name>', USAGE);
   const d = detect(dir);
   const spec = {
     name,
@@ -333,7 +333,7 @@ async function cmdInit() {
   out(
     `✓ wrote ${FILE} for ${name} (${d.kind})\n` +
       `next: check build and start, list secret names in "secrets", then:\n` +
-      `      git add ${FILE} && git commit -m "Add bitpanel.json" && bp up --plan`,
+      `      git add ${FILE} && git commit -m "Add bitpanel.json" && bitp up --plan`,
     { ok: true, file, spec },
   );
 }
@@ -371,7 +371,7 @@ async function cmdUp() {
         out(null, { ok: true, app: spec.name, commit });
         process.exit(OK);
       }
-      fail(`bp up for ${spec.name} did not finish`, `read the output above, then: bp logs ${spec.name}`, FAIL, { app: spec.name });
+      fail(`bitp up for ${spec.name} did not finish`, `read the output above, then: bitp logs ${spec.name}`, FAIL, { app: spec.name });
     }
     if (data.upToDate) {
       out(`${spec.name} is up to date at ${commit.slice(0, 7)}. Nothing to do.`, { ok: true, upToDate: true, plan: data.plan });
@@ -379,16 +379,16 @@ async function cmdUp() {
     }
     if (res.status === 409) {
       if (data.plan) showPlan(data.plan);
-      fail(data.error, 'fix the items marked ✗, then run bp up again', BLOCKED, { plan: data.plan });
+      fail(data.error, 'fix the items marked ✗, then run bitp up again', BLOCKED, { plan: data.plan });
     }
     if (res.status === 428 && !approval) {
       showPlan(data.plan);
       approval = await getApproval(data.approval);
       continue;
     }
-    fail(data.error ?? `HTTP ${res.status}`, res.status === 400 ? `fix ${FILE}` : 'run: bp status ' + spec.name, res.status === 400 ? USAGE : FAIL);
+    fail(data.error ?? `HTTP ${res.status}`, res.status === 400 ? `fix ${FILE}` : 'run: bitp status ' + spec.name, res.status === 400 ? USAGE : FAIL);
   }
-  fail('the plan changed while waiting for approval', 'run bp up again', FAIL);
+  fail('the plan changed while waiting for approval', 'run bitp up again', FAIL);
 }
 
 function appName() {
@@ -396,7 +396,7 @@ function appName() {
   try {
     return JSON.parse(readFileSync(resolve(opt('--dir', '.'), FILE), 'utf8')).name;
   } catch {
-    fail('which app?', `run it in a folder with ${FILE}, or name the app: bp ${words[0]} <app>`, USAGE);
+    fail('which app?', `run it in a folder with ${FILE}, or name the app: bitp ${words[0]} <app>`, USAGE);
   }
 }
 
@@ -409,14 +409,14 @@ async function cmdStatus() {
   const name = appName();
   const { res, data } = await api('GET', `/api/v1/apps/${encodeURIComponent(name)}`);
   if (!res.ok) fail(data.error ?? `HTTP ${res.status}`);
-  if (!data.exists) fail(`no app called ${name}`, 'create it with: bp up', FAIL, data);
+  if (!data.exists) fail(`no app called ${name}`, 'create it with: bitp up', FAIL, data);
   const p = data.process;
   out(
     [
       data.type === 'static'
         ? `${name}: static site, served by nginx`
         : `${name}: ${p ? p.status : 'not running'}${p ? `, ${p.memoryMb} MB, ${p.restarts} restarts` : ''}`,
-      `owner:   ${data.owner ?? 'nobody recorded (made before bp)'}`,
+      `owner:   ${data.owner ?? 'nobody recorded (made before bitp)'}`,
       `commit:  ${data.commit ? data.commit.slice(0, 7) : 'unknown'}`,
       `port:    ${data.port ?? '-'}    releases: ${data.releases ? 'on' : 'off'}`,
       `source:  ${data.source ?? '-'}`,
@@ -462,19 +462,19 @@ async function cmdEnv() {
     const { res, data } = await api('GET', `/api/v1/apps/${encodeURIComponent(name)}/env`);
     if (!res.ok) fail(data.error ?? `HTTP ${res.status}`);
     const lines = data.env.map((e) => `${e.key}${e.secret ? '   (secret)' : ''}`);
-    if (data.pending?.length) lines.push(`waiting for bp up: ${data.pending.join(', ')}`);
+    if (data.pending?.length) lines.push(`waiting for bitp up: ${data.pending.join(', ')}`);
     out(lines.join('\n') || '(no env)', data);
     return;
   }
-  if (sub !== 'set' && sub !== 'unset') fail(`unknown: bp env ${sub}`, 'use: bp env list | set KEY | unset KEY', USAGE);
+  if (sub !== 'set' && sub !== 'unset') fail(`unknown: bitp env ${sub}`, 'use: bitp env list | set KEY | unset KEY', USAGE);
 
-  // bp env set KEY [--app name]: the value comes from stdin, never argv.
+  // bitp env set KEY [--app name]: the value comes from stdin, never argv.
   const keys = words.slice(2);
-  if (!keys.length) fail(`which key?`, sub === 'set' ? 'run: echo "value" | bp env set KEY' : 'run: bp env unset KEY', USAGE);
+  if (!keys.length) fail(`which key?`, sub === 'set' ? 'run: echo "value" | bitp env set KEY' : 'run: bitp env unset KEY', USAGE);
   const name = opt('--app', null) ?? appNameFromFile();
   let vars;
   if (sub === 'set') {
-    if (keys.length > 1) fail('set one key at a time', 'run: bp env set KEY, once per key', USAGE);
+    if (keys.length > 1) fail('set one key at a time', 'run: bitp env set KEY, once per key', USAGE);
     if (process.stdin.isTTY && !JSON_OUT) console.error(`Value for ${keys[0]} (not shown):`);
     vars = [{ key: keys[0], value: await readSecret() }];
   } else {
@@ -488,7 +488,7 @@ async function cmdEnv() {
       continue;
     }
     if (!res.ok) fail(data.error ?? `HTTP ${res.status}`, null, res.status === 400 ? USAGE : FAIL);
-    if (data.pending) out(`✓ ${data.keys.join(', ')} saved; it goes into ${name} when bp up creates it`, data);
+    if (data.pending) out(`✓ ${data.keys.join(', ')} saved; it goes into ${name} when bitp up creates it`, data);
     else out(`✓ ${sub === 'set' ? 'set' : 'removed'} ${data.keys.join(', ')} on ${name}${data.restarted ? ', restarted' : ''}${data.missing?.length ? `\n  not in the running process: ${data.missing.join(', ')}` : ''}${data.lingering?.length ? `\n  still in the running process: ${data.lingering.join(', ')}` : ''}`, data);
     return;
   }
@@ -518,7 +518,7 @@ async function cmdHistory() {
 
 async function cmdAdopt() {
   const [, name, owner] = words;
-  if (!name || !owner) fail('bp adopt needs an app and an owner', 'run: bp adopt <app> <owner>, for example: bp adopt shop agent:opencode', USAGE);
+  if (!name || !owner) fail('bitp adopt needs an app and an owner', 'run: bitp adopt <app> <owner>, for example: bitp adopt shop agent:opencode', USAGE);
   const { res, data } = await api('POST', `/api/v1/apps/${encodeURIComponent(name)}/owner`, { owner });
   if (!res.ok) fail(data.error ?? `HTTP ${res.status}`);
   out(`✓ ${name} is now owned by ${owner}`, data);
@@ -528,11 +528,11 @@ async function cmdReleases() {
   const name = appName();
   const { res, data } = await api('GET', `/api/v1/apps/${encodeURIComponent(name)}/releases`);
   if (!res.ok) fail(data.error ?? `HTTP ${res.status}`);
-  if (!data.releases.length) fail(`${name} keeps no releases`, 'set "releases": true in bitpanel.json, then bp up', FAIL, data);
+  if (!data.releases.length) fail(`${name} keeps no releases`, 'set "releases": true in bitpanel.json, then bitp up', FAIL, data);
   out(data.releases.map((r) => `${r.id}${r.current ? '   live' : ''}`).join('\n'), data);
 }
 
-// bp rollback [app] [release]: the release before the live one, unless named.
+// bitp rollback [app] [release]: the release before the live one, unless named.
 async function cmdRollback() {
   const name = words[1] && !/^[0-9]{8}T/.test(words[1]) ? words[1] : appNameFromFile();
   const release = words.find((w, i) => i > 0 && /^[0-9]{8}T[0-9]{6}Z-[0-9a-f]+$/.test(w));
@@ -546,22 +546,22 @@ async function cmdRollback() {
         out(null, { ok: true, app: name });
         process.exit(OK);
       }
-      fail(`rollback of ${name} did not finish`, `read the output above, then: bp status ${name}`, FAIL);
+      fail(`rollback of ${name} did not finish`, `read the output above, then: bitp status ${name}`, FAIL);
     }
-    if (res.status === 409) fail(data.error, 'see: bp releases ' + name, BLOCKED, data);
+    if (res.status === 409) fail(data.error, 'see: bitp releases ' + name, BLOCKED, data);
     if (res.status === 428 && !approval) {
       approval = await getApproval(data.approval);
       continue;
     }
     fail(data.error ?? `HTTP ${res.status}`, null, FAIL, data);
   }
-  fail('the releases changed while waiting for approval', 'run bp rollback again', FAIL);
+  fail('the releases changed while waiting for approval', 'run bitp rollback again', FAIL);
 }
 
-// bp remove <app>: the app must be named; it is never taken from bitpanel.json.
+// bitp remove <app>: the app must be named; it is never taken from bitpanel.json.
 async function cmdRemove() {
   const name = words[1];
-  if (!name) fail('bp remove needs the app name', 'run: bp remove <app>', USAGE);
+  if (!name) fail('bitp remove needs the app name', 'run: bitp remove <app>', USAGE);
   const path = `/api/v1/apps/${encodeURIComponent(name)}`;
   let approval;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -592,28 +592,29 @@ async function cmdDeployKey() {
   );
 }
 
-const HELP = `bp — make apps live on this BitPanel server
+const HELP = `bitp — make apps live on this BitPanel server
 
-  bp login [--url URL]        save a token (read from stdin, not shown), and the
+  bitp login [--url URL]        save a token (read from stdin, not shown), and the
                               panel's address when it is another machine
-  bp whoami                   who the token acts as
-  bp init [name]              write bitpanel.json for this folder
-  bp up --plan                show what bp up would change
-  bp up                       make the server match bitpanel.json
-  bp status [app]             one app, or every app with its owner
-  bp logs [app] [--lines N]   recent logs
-  bp env list [app]           key names (values are never shown)
-  bp env set KEY              value from stdin:  echo "v" | bp env set KEY
-  bp env unset KEY...
-  bp history [app]            who changed what
-  bp releases [app]           kept releases, newest first
-  bp rollback [app] [id]      serve the release before the live one, or the one named
-  bp remove <app>             take an app off the server (files and databases are kept)
-  bp deploy-key [app]         the server's key for a private repo
-  bp adopt <app> <owner>      (people only) set who owns an app
+  bitp whoami                   who the token acts as
+  bitp init [name]              write bitpanel.json for this folder
+  bitp up --plan                show what bitp up would change
+  bitp up                       make the server match bitpanel.json
+  bitp status [app]             one app, or every app with its owner
+  bitp logs [app] [--lines N]   recent logs
+  bitp env list [app]           key names (values are never shown)
+  bitp env set KEY              value from stdin:  echo "v" | bitp env set KEY
+  bitp env unset KEY...
+  bitp history [app]            who changed what
+  bitp releases [app]           kept releases, newest first
+  bitp rollback [app] [id]      serve the release before the live one, or the one named
+  bitp remove <app>             take an app off the server (files and databases are kept)
+  bitp deploy-key [app]         the server's key for a private repo
+  bitp adopt <app> <owner>      (people only) set who owns an app
 
   --json   output for scripts and agents     --dir D   project folder
-  exit codes: 0 ok, 1 failed, 2 usage, 3 not approved, 4 blocked, 5 token`;
+  exit codes: 0 ok, 1 failed, 2 usage, 3 not approved, 4 blocked, 5 token
+  bp is the old name of bitp and still works.`;
 
 const commands = {
   login: cmdLogin,
@@ -636,6 +637,6 @@ if (!cmd || flags.has('--help') || cmd === 'help') {
   console.log(HELP);
   process.exit(cmd || flags.has('--help') ? OK : USAGE);
 }
-if (!commands[cmd]) fail(`unknown command: ${cmd}`, 'run: bp help', USAGE);
+if (!commands[cmd]) fail(`unknown command: ${cmd}`, 'run: bitp help', USAGE);
 await commands[cmd]();
 

@@ -71,7 +71,7 @@ export function applyPlan(spec: BpSpec, plan: Plan, who: { actor: string; tokenI
         }
       };
       const log = (method: string, detail: string) =>
-        audit({ actor: who.actor, tokenId: who.tokenId, method, path: `bp ${spec.name}`, detail, ip: null });
+        audit({ actor: who.actor, tokenId: who.tokenId, method, path: `bitp ${spec.name}`, detail, ip: null });
 
       // Values to put in the running process at the end, so a changed env
       // takes effect even for apps that only read their environment.

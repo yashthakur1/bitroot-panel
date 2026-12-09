@@ -6,8 +6,8 @@ import { assertName } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 
-// bp adopt <app> <owner>: a person names who owns an app, for example one an
-// agent made before bp recorded owners. Agents may not: an agent that could
+// bitp adopt <app> <owner>: a person names who owns an app, for example one an
+// agent made before bitp recorded owners. Agents may not: an agent that could
 // name itself owner could skip every approval.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   try {

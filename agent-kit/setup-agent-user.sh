@@ -70,11 +70,13 @@ if ! grep -q "^BITPANEL_PROJECTS_ROOT=" "$ENV"; then
 	"$HOME/bin/panel-restart" >/dev/null
 fi
 
-say "bp for every user"
+say "bitp for every user"
 sudo install -d -m 755 /usr/local/lib/bitpanel
 sudo install -m 644 "$PANEL/cli/bp.js" /usr/local/lib/bitpanel/bp.js
-printf '#!/bin/sh\nexec node /usr/local/lib/bitpanel/bp.js "$@"\n' | sudo tee /usr/local/bin/bp >/dev/null
-sudo chmod 755 /usr/local/bin/bp
+for c in bitp bp; do
+	printf '#!/bin/sh\nexec node /usr/local/lib/bitpanel/bp.js "$@"\n' | sudo tee "/usr/local/bin/$c" >/dev/null
+	sudo chmod 755 "/usr/local/bin/$c"
+done
 
 say "OpenCode to $AGENT"
 if [ -x "$HOME/.opencode/bin/opencode" ] && ! sudo test -e "$AH/.opencode"; then
@@ -97,7 +99,7 @@ if [ -f "$HOME/.config/bitpanel/token" ]; then
 	sudo install -o "$AGENT" -g "$AGENT" -m 600 "$HOME/.config/bitpanel/token" "$AH/.config/bitpanel/token"
 	rm "$HOME/.config/bitpanel/token"
 fi
-sudo test -f "$AH/.config/bitpanel/token" || echo "  no token yet: make an agent token in the panel, then: sudo -u $AGENT -H bp login"
+sudo test -f "$AH/.config/bitpanel/token" || echo "  no token yet: make an agent token in the panel, then: sudo -u $AGENT -H bitp login"
 
 say "skill and rules"
 sudo -u "$AGENT" mkdir -p "$AH/.config/opencode/skills/bitpanel"

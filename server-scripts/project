@@ -452,7 +452,7 @@ prune_service_releases() {
 }
 
 # Bring a checkout up to date. Normally the newest commit on its branch; with
-# DEPLOY_REF set (bp up), exactly that commit, so what was planned is what goes
+# DEPLOY_REF set (bitp up), exactly that commit, so what was planned is what goes
 # live. A checkout already past DEPLOY_REF is refused rather than moved back:
 # going back is `project rollback`, not a side effect of a deploy.
 pull_checkout() {
@@ -699,7 +699,7 @@ cmd_clone() {
   require_name "$name"
   [ -n "$repo" ] || die "repo URL required"
   [ -n "$port" ] || die "port required — use 'project clone <name> <repo> <port>'"
-  # "auto": the first free port from 3700 up (bp up with "port": "auto").
+  # "auto": the first free port from 3700 up (bitp up with "port": "auto").
   if [ "$port" = auto ]; then port=$(next_free_port 3700); echo "  port $port"; fi
   case "$port" in ''|*[!0-9]*) die "port must be a number or auto" ;; esac
   ROOT_DIR="${ROOT_DIR:-}"; BUILD_CMD="${BUILD_CMD:-}"; START_CMD="${START_CMD:-}"; DEPLOY_KEY="${DEPLOY_KEY:-}"

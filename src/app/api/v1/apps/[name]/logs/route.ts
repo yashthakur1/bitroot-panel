@@ -5,7 +5,7 @@ import { assertName, shq } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 
-// bp logs: the last lines pm2 kept for the app.
+// bitp logs: the last lines pm2 kept for the app.
 export async function GET(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   try {
     await requireCaller();
