@@ -231,7 +231,7 @@ export default function ResiduePage({ initialTab }: { initialTab?: string }) {
                   return (
                     <div key={e.id} className="px-4 py-3.5 flex items-start gap-3">
                       <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded-full border shrink-0 mt-0.5 ${style.cls}`}
+                        className={`inline-flex items-center gap-1 text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border shrink-0 mt-0.5 ${style.cls}`}
                       >
                         {style.icon}
                         {style.label}

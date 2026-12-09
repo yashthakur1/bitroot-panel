@@ -230,7 +230,7 @@ function Upgrades({
                       </span>
                     )}
                     {c?.updateAvailable ? (
-                      <span className="pop-in inline-flex items-center gap-1 text-[10px] font-semibold uppercase bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 px-1.5 py-0.5 rounded-full">
+                      <span className="pop-in inline-flex items-center gap-1 text-[10px] font-semibold uppercase bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 px-1.5 py-0.5 rounded">
                         <ArrowUpCircle size={10} />
                         {c.latest ? `update → ${c.latest}` : c.current}
                       </span>
@@ -395,7 +395,7 @@ function DnsPanel() {
                   <span className="flex items-center gap-2">
                     {r.name}
                     {r.mine && (
-                      <span className="inline-flex items-center text-[10px] font-semibold uppercase text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 rounded-full px-1.5 py-0.5">
+                      <span className="inline-flex items-center text-[10px] font-semibold uppercase text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 rounded px-1.5 py-0.5">
                         this machine
                       </span>
                     )}

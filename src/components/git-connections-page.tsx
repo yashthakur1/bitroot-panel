@@ -186,7 +186,7 @@ export default function GitConnectionsPage({ initialTab }: { initialTab?: string
                       <div className="font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2 flex-wrap">
                         {c.label}
                         {c.primary && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 px-1.5 py-0.5 rounded-full">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 px-1.5 py-0.5 rounded">
                             <Star size={9} /> primary
                           </span>
                         )}

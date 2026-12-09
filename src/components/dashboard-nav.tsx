@@ -75,7 +75,7 @@ export default function DashboardNav() {
 
         <div className="flex items-center space-x-2">
           <Link href="/dashboard/new-service">
-            <button className="group flex items-center bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white rounded-lg px-2.5 py-1.5 transition-[background-color,transform,box-shadow] active:scale-95 hover:shadow-[0_6px_18px_-8px_rgba(14,112,255,0.7)]">
+            <button className="group flex items-center bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-950 hover:bg-gray-800 dark:hover:bg-white rounded-lg px-2.5 py-1.5 transition-[background-color,transform] active:scale-95">
               <Plus className="h-4 w-4 mr-1 transition-transform duration-300 group-hover:rotate-90" />
               <span className="text-sm font-medium">New</span>
             </button>
@@ -115,7 +115,7 @@ function ProfileMenu() {
   return (
     <div className="relative group">
       <button aria-label="Profile" className="w-10 h-10 flex items-center justify-center">
-        <div className="w-8 h-8 rounded-full flex items-center justify-center transition-transform group-hover:scale-105 bg-[conic-gradient(from_200deg,#0e70ff,#5b6cff,#ff7a2f,#0e70ff)] p-[2px]"><div className="w-full h-full rounded-full bg-accent-600 flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full flex items-center justify-center transition-transform group-hover:scale-105 ring-1 ring-gray-200 dark:ring-gray-700 p-[2px]"><div className="w-full h-full rounded-full bg-accent-600 flex items-center justify-center">
           <span className="text-white font-medium text-sm">{initial}</span>
         </div></div>
       </button>
@@ -130,7 +130,7 @@ function ProfileMenu() {
             <div className="min-w-0">
               <div className="font-medium text-gray-900 dark:text-gray-100 text-sm">
                 {who?.name ?? 'Administrator'}
-                <span className="ml-2 text-[10px] font-semibold uppercase bg-accent-50 dark:bg-accent-950/40 text-accent-600 dark:text-accent-400 border border-accent-200 dark:border-accent-800 px-1.5 py-0.5 rounded-full align-middle">
+                <span className="ml-2 text-[10px] font-semibold uppercase bg-accent-50 dark:bg-accent-950/40 text-accent-600 dark:text-accent-400 border border-accent-200 dark:border-accent-800 px-1.5 py-0.5 rounded align-middle">
                   admin
                 </span>
               </div>

@@ -52,7 +52,7 @@ export default function LoginForm({ server }: { server: string }) {
   // One shared shape for both fields, so the email appearing or not appearing
   // never shifts the password field's dimensions.
   const field =
-    'w-full h-[52px] pl-12 pr-12 rounded-full text-[15px] text-white placeholder:text-gray-600 ' +
+    'w-full h-[52px] pl-12 pr-12 rounded text-[15px] text-white placeholder:text-gray-600 ' +
     'bg-white/[0.03] border border-white/[0.08] ' +
     'transition-[border-color,background-color,box-shadow] duration-200 ease-swift ' +
     'hover:border-white/[0.14] ' +
@@ -74,16 +74,8 @@ export default function LoginForm({ server }: { server: string }) {
       </div>
 
       <div className="relative w-full max-w-[460px]">
-        {/* The card's own edge-light. Sits behind and bleeds out slightly,
-            which is what separates it from the ground without a hard border. */}
         <div
-          aria-hidden
-          className="absolute -inset-px rounded-[30px] bg-gradient-to-b
-                     from-accent-500/25 via-accent-500/[0.06] to-transparent blur-[2px]"
-        />
-
-        <div
-          className="relative rounded-[30px] px-7 sm:px-9 py-10
+          className="relative rounded-2xl px-7 sm:px-9 py-10
                      bg-[#070b16]/80 bg-gradient-to-b from-white/[0.055] via-white/[0.02] to-white/[0.015]
                      border border-white/[0.08]
                      shadow-[0_1px_0_0_rgba(255,255,255,0.06)_inset,0_40px_80px_-32px_rgba(0,0,0,0.9)]
@@ -178,12 +170,12 @@ export default function LoginForm({ server }: { server: string }) {
               <button
                 type="submit"
                 disabled={busy || !password || (requiresEmail === true && !email)}
-                className="w-full h-[52px] rounded-full flex items-center justify-center gap-2
+                className="w-full h-[52px] rounded flex items-center justify-center gap-2
                            text-[15px] font-medium text-white
                            bg-gradient-to-b from-accent-500 to-accent-600
-                           shadow-[0_1px_0_0_rgba(255,255,255,0.18)_inset,0_10px_30px_-10px_rgba(14,112,255,0.7)]
+                           shadow-[inset_0_1px_0_rgba(255,255,255,0.22),inset_0_-1px_0_rgba(0,0,0,0.3),0_1px_2px_rgba(0,0,0,0.4)]
                            transition-[opacity,scale,box-shadow] duration-200 ease-swift
-                           hover:shadow-[0_1px_0_0_rgba(255,255,255,0.22)_inset,0_12px_34px_-10px_rgba(14,112,255,0.85)]
+                           hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.26),inset_0_-1px_0_rgba(0,0,0,0.3),0_1px_2px_rgba(0,0,0,0.4)]
                            active:scale-[0.96]
                            disabled:opacity-40 disabled:active:scale-100
                            focus:outline-none focus-visible:ring-4 focus-visible:ring-accent-500/25"

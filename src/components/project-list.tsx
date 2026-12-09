@@ -282,7 +282,7 @@ export default function ProjectList() {
                   key={key}
                   onClick={() => setSystemSection(key)}
                   title={hint}
-                  className={`px-3 py-1.5 text-sm font-medium rounded-full border transition-colors active:scale-[0.96] ${
+                  className={`px-3 py-1.5 text-sm font-medium rounded border transition-colors active:scale-[0.96] ${
                     systemSection === key
                       ? 'border-accent-500 bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-400'
                       : 'border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800/60'

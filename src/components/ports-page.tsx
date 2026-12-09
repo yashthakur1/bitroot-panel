@@ -124,7 +124,7 @@ export default function PortsPage() {
                 key={e}
                 onClick={() => setOnly(only === e ? null : e)}
                 title={EXPOSURE[e].hint}
-                className={`text-xs rounded-full border px-2.5 py-1 tabular-nums transition-opacity ${EXPOSURE[e].tone} ${
+                className={`text-xs rounded border px-2.5 py-1 tabular-nums transition-opacity ${EXPOSURE[e].tone} ${
                   only && only !== e ? 'opacity-40' : ''
                 }`}
               >
@@ -193,7 +193,7 @@ export default function PortsPage() {
                     <td className="px-4 py-2.5">
                       <span
                         title={`${EXPOSURE[r.exposure].hint}\n${r.addresses.join(', ')}`}
-                        className={`inline-block text-xs rounded-full border px-2 py-0.5 ${EXPOSURE[r.exposure].tone}`}
+                        className={`inline-block text-xs rounded border px-2 py-0.5 ${EXPOSURE[r.exposure].tone}`}
                       >
                         {EXPOSURE[r.exposure].label}
                       </span>

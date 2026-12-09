@@ -503,7 +503,7 @@ export default function IamPage({ initialTab }: { initialTab?: string }) {
                         {u.email}
                       </span>
                       {u.superadmin && (
-                        <span className="ml-2 inline-flex items-center gap-1 text-[10px] font-semibold uppercase bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 px-1.5 py-0.5 rounded-full">
+                        <span className="ml-2 inline-flex items-center gap-1 text-[10px] font-semibold uppercase bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 px-1.5 py-0.5 rounded">
                           <Crown size={9} /> superadmin
                         </span>
                       )}
@@ -513,7 +513,7 @@ export default function IamPage({ initialTab }: { initialTab?: string }) {
                         {u.apps.map((a) => (
                           <span
                             key={a.id}
-                            className="group inline-flex items-center gap-1 text-xs font-medium bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 px-2 py-0.5 rounded-full"
+                            className="group inline-flex items-center gap-1 text-xs font-medium bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 px-2 py-0.5 rounded"
                           >
                             {a.name}
                             {canWrite && !u.superadmin && (

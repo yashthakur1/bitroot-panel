@@ -91,10 +91,17 @@ export default {
           '5': 'hsl(var(--chart-5))'
         }
       },
+      // Small, near-square corners everywhere (docs/design.md). rounded-full is
+      // for true circles only: dots, avatars, spinners.
       borderRadius: {
-        lg: 'var(--radius)',
-        md: 'calc(var(--radius) - 2px)',
-        sm: 'calc(var(--radius) - 4px)'
+        none: '0',
+        sm: '2px',
+        DEFAULT: '3px',
+        md: '3px',
+        lg: '4px',
+        xl: '5px',
+        '2xl': '6px',
+        '3xl': '8px',
       },
       container: {
       center: true,

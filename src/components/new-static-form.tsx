@@ -638,7 +638,7 @@ export default function NewStaticForm({ initialEnv }: { initialEnv?: string }) {
                       setBuildCmd(p.build);
                       setOutDir(p.out);
                     }}
-                    className={`text-xs px-2.5 py-1.5 rounded-full border transition-[background-color,border-color,scale] active:scale-[0.96] ${
+                    className={`text-xs px-2.5 py-1.5 rounded border transition-[background-color,border-color,scale] active:scale-[0.96] ${
                       active
                         ? "border-accent-500 bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-300"
                         : "border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400 hover:border-gray-300 dark:hover:border-gray-600"

@@ -23,7 +23,7 @@
     --border: 240 5.9% 90%;
     --input: 240 5.9% 90%;
     --ring: 215 100% 53%;
-    --radius: 0.625rem;
+    --radius: 4px;
     --chart-1: 215 100% 53%;
     --chart-2: 160 84% 39%;
     --chart-3: 22 100% 59%;
@@ -357,7 +357,6 @@ button.bg-accent-600::before, a.bg-accent-600::before, .bp-sheen::before {
   pointer-events: none;
 }
 button.bg-accent-600:hover::before, a.bg-accent-600:hover::before, .bp-sheen:hover::before { left: 130%; }
-button.bg-accent-600:hover, a.bg-accent-600:hover { box-shadow: 0 8px 22px -10px rgba(14, 112, 255, 0.8); }
 button.bg-accent-600:active, a.bg-accent-600:active, .bp-sheen:active { transform: scale(0.97); }
 
 /* A pulsing dot for anything live. */
@@ -367,11 +366,31 @@ button.bg-accent-600:active, a.bg-accent-600:active, .bp-sheen:active { transfor
 
 /* Cards that lift a little under the pointer. */
 .bp-lift { transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.35s, border-color 0.2s; }
-.bp-lift:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgba(14, 112, 255, 0.45); }
+.bp-lift:hover { transform: translateY(-1px); box-shadow: 0 6px 14px -10px rgba(9, 9, 11, 0.35); }
 
 /* Thin scrollbars in the brand neutrals. */
 * { scrollbar-width: thin; scrollbar-color: #d4d4d8 transparent; }
 .dark * { scrollbar-color: #2a3245 transparent; }
+
+/* Bevels. A filled button has a light top edge and a darker bottom edge, so it
+   reads as a key, not a sticker. Colour never goes into a shadow: no glows.
+   Applied to every <button>/<a> whose own background class is set (bg-..., not
+   only hover:bg-...), and on request with .bp-bevel. */
+:root {
+  --bp-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.14), 0 1px 1.5px rgba(9, 9, 11, 0.10);
+  --bp-bevel-soft: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 -1px 0 rgba(9, 9, 11, 0.05), 0 1px 1.5px rgba(9, 9, 11, 0.06);
+  --bp-inset: inset 0 1px 2px rgba(9, 9, 11, 0.06);
+}
+.dark {
+  --bp-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.35), 0 1px 1.5px rgba(0, 0, 0, 0.4);
+  --bp-bevel-soft: inset 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 -1px 0 rgba(0, 0, 0, 0.3), 0 1px 1.5px rgba(0, 0, 0, 0.35);
+  --bp-inset: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+:is(button, a):is([class^="bg-"], [class*=" bg-"]):not([class*=" bg-transparent"]):not([class^="bg-transparent"]),
+.bp-bevel { box-shadow: var(--bp-bevel); }
+:is(button, a):is([class^="bg-white"], [class*=" bg-white"], [class^="bg-gray-50"], [class*=" bg-gray-50"], [class^="bg-gray-100"], [class*=" bg-gray-100"]),
+.bp-bevel-soft { box-shadow: var(--bp-bevel-soft); }
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select { box-shadow: var(--bp-inset); }
 
 @media (prefers-reduced-motion: reduce) {
   .bp-burnline, .bp-page, .bp-live::after { animation: none; }

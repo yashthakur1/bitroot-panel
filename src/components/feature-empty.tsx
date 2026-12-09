@@ -104,7 +104,7 @@ export function FeatureEmpty({
 
   return (
     <section
-      className="fade-in-up bp-grain relative overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/70 grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] shadow-[0_1px_2px_rgba(9,9,11,0.04)] dark:shadow-[0_30px_60px_-40px_rgba(14,112,255,0.55)]"
+      className="fade-in-up bp-grain relative overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/70 grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] shadow-[0_1px_2px_rgba(9,9,11,0.04)]"
     >
       {/* the burn: a blue-to-ember glow rising from the bottom left */}
       <div aria-hidden className="pointer-events-none absolute -left-24 -bottom-40 w-[520px] h-[340px] rounded-full bg-[radial-gradient(closest-side,rgba(14,112,255,0.22),rgba(255,122,47,0.10)_55%,transparent)] dark:bg-[radial-gradient(closest-side,rgba(14,112,255,0.35),rgba(255,122,47,0.16)_55%,transparent)] blur-2xl" />

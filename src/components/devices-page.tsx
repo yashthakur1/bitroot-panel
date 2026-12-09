@@ -194,7 +194,7 @@ TS_TAILNET=-`}
                       <span className="text-gray-400 dark:text-gray-500">{osIcon(d.os)}</span>
                       <span className="truncate">{d.name}</span>
                       {d.self && (
-                        <span className="shrink-0 text-[10px] font-semibold uppercase text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 rounded-full px-1.5 py-0.5">
+                        <span className="shrink-0 text-[10px] font-semibold uppercase text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 rounded px-1.5 py-0.5">
                           this one
                         </span>
                       )}
@@ -224,7 +224,7 @@ TS_TAILNET=-`}
                     d.roles.map((r) => (
                       <span
                         key={r}
-                        className="text-[11px] rounded-full px-2 py-0.5 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                        className="text-[11px] rounded px-2 py-0.5 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300"
                       >
                         {r}
                       </span>

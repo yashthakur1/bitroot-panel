@@ -477,7 +477,7 @@ export default function TunnelPage({ initialTab }: { initialTab?: string }) {
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap text-sm">
                         {r.attachedTo ? (
-                          <span className="text-xs font-medium bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 px-2 py-0.5 rounded-full">
+                          <span className="text-xs font-medium bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-300 border border-accent-200 dark:border-accent-800 px-2 py-0.5 rounded">
                             {r.attachedTo}
                           </span>
                         ) : (

@@ -177,13 +177,10 @@ export default function SidebarNav() {
                     href={item.href}
                     className={`group relative flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-[background-color,color,transform] duration-200 ${
                       item.match(pathname)
-                        ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 font-medium shadow-[0_1px_2px_rgba(9,9,11,0.06),0_0_0_1px_rgba(9,9,11,0.05)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.06),0_8px_20px_-12px_rgba(14,112,255,0.6)]'
+                        ? 'bp-bevel-soft bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 font-medium ring-1 ring-gray-200 dark:ring-gray-800'
                         : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100/80 dark:hover:bg-gray-900/70 hover:translate-x-0.5'
                     }`}
                   >
-                    {item.match(pathname) && (
-                      <span aria-hidden className="absolute left-0 top-1/2 -translate-y-1/2 h-4 w-[3px] rounded-r-full bg-gradient-to-b from-accent-500 to-ember-500 bp-page" />
-                    )}
                     <span
                       className={
                         item.match(pathname)
