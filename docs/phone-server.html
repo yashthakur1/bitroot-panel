@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BitPanel Phone Server</title>
+    <meta name="description" content="Set up BitPanel on an Android phone in Termux." />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <a class="back" href="./">&larr; BitPanel</a>
+      <h1>BitPanel Phone Server</h1>
+      <p class="lede">A spare Android phone becomes a small, always-on server for side projects, demos and agents. No root needed.</p>
+<h2 id="set-up">Set up</h2>
+<ol><li>Install <strong>Termux</strong>, <strong>Termux:Boot</strong> and <strong>Termux:API</strong> from F-Droid (not the Play Store version of Termux, which is out of date). Open Termux:Boot once.</li><li>In Termux: <div class="cmd"><pre id="c1">pkg install -y nodejs &amp;&amp; npx bitpanel install</pre><button onclick="copyCmd(this, 'c1')">Copy</button></div> The same command as on a server; on Termux it runs the phone installer (<code>install-phone.sh</code>): packages from <code>pkg</code>, the newest release, the panel's scripts, pm2, and a boot hook.</li><li>In Android settings, turn off battery optimisation for Termux.</li><li>Install the <strong>Tailscale</strong> app to reach the panel from your laptop.</li></ol>
+<p>It ends with <code>http://localhost:3210</code> and a generated password. The setup wizard does the rest.</p>
+<h2 id="what-is-different-from-a-server">What is different from a server</h2>
+<table><thead><tr><th></th><th>Phone Server</th><th>Server</th></tr></thead><tbody><tr><td>Install</td><td><code>npx bitpanel install</code> in Termux</td><td><code>npx bitpanel install</code></td></tr><tr><td>Starts after reboot</td><td>Termux:Boot replays pm2</td><td>systemd</td></tr><tr><td>Apps live in</td><td><code>~/bitpanel/{apps,releases,sites,removed}</code></td><td><code>/srv/bitpanel/...</code></td></tr><tr><td>Native modules</td><td>some have no Android build (sharp, swc, better-sqlite3); the panel warns before a build</td><td>all</td></tr><tr><td>Docker, ports below 1024</td><td>no</td><td>yes</td></tr><tr><td>Tailscale</td><td>the Android app (no CLI)</td><td>CLI</td></tr><tr><td>Best for</td><td>side projects, demos, a personal agent</td><td>production apps</td></tr></tbody></table>
+<p>Android may stop background apps. The boot hook takes a wakelock; keep the phone on a charger and Wi-Fi.</p>
+<h2 id="update">Update</h2>
+<div class="cmd"><pre id="c2">npx bitpanel update</pre><button onclick="copyCmd(this, 'c2')">Copy</button></div>
+<p>It runs the phone installer again: the newest release, your <code>.env</code> and apps kept.</p>
+      <p class="note">Other setup: <a href="server.html">BitPanel Server</a> · <a href="https://bitpanel.bitroot.in">bitpanel.bitroot.in</a></p>
+    </div>
+    <script>
+      function copyCmd(btn, id) {
+        navigator.clipboard.writeText(document.getElementById(id).innerText).then(() => {
+          const t = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => (btn.textContent = t), 1400);
+        });
+      }
+    </script>
+  </body>
+</html>

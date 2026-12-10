@@ -107,7 +107,9 @@ if (cmd === '--version' || cmd === '-v') {
 if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
   console.log(`bitpanel ${version} — installer for BitPanel
 
-  bitpanel install     download and run the installer (Debian/Ubuntu)
+  bitpanel install     set up BitPanel on this machine:
+                         Linux (Debian/Ubuntu)  -> BitPanel Server
+                         Android (Termux)       -> BitPanel Phone Server
   bitpanel update      move an existing install to the newest release
   bitpanel uninstall   remove BitPanel; add --purge to remove your data too
   bitpanel url         print the installer URL without running it
@@ -119,7 +121,7 @@ services. Read it before running it:
 
   bitpanel url | xargs curl -fsSL | less
 
-Termux and other platforms: see ${DOCS}`);
+Guides: ${DOCS}server.html and ${DOCS}phone-server.html`);
   process.exit(0);
 }
 
@@ -164,23 +166,17 @@ if (cmd !== 'install' && cmd !== 'update') {
 // and none of those exist there. Saying "run it on the machine that will host
 // the panel" to someone already sitting on that machine is the wrong answer.
 if (platform() === 'android') {
-  if (cmd === 'update') {
-    console.error(`This updater is for Debian and Ubuntu. On Termux, update from the panel's
-upgrades page instead.`);
-    process.exit(1);
-  }
-  console.error(`This installer is for Debian and Ubuntu, and Android has no apt or systemd.
-
-BitPanel does run here — it was built on a phone — but the steps differ enough
-that they are written out separately:
-
-  ${DOCS}termux.html
-
-In short: pkg install the dependencies, clone the repo, npm install, and start
-things under pm2 by hand, because Android has no service manager to register
-with.`);
-  process.exit(1);
-}
+  // BitPanel Phone Server: the same command on a phone runs the phone installer
+  // from the same release. install.sh is apt/systemd/sudo; install-phone.sh
+  // does the same job with pkg, pm2 and Termux:Boot. Run again, it updates.
+  const { url, pinned } = scriptUrl('install-phone.sh');
+  if (!pinned) console.warn(`warning: no v${release()} tag found — installing from main`);
+  console.log(`BitPanel Phone Server ${cmd === 'update' ? 'update' : 'setup'} (Termux)\nFetching ${url}\n`);
+  const child = spawn('bash', ['-c', `set -o pipefail; curl -fsSL ${url} | BITPANEL_VERSION=${release()} bash`], {
+    stdio: 'inherit',
+  });
+  child.on('exit', (code) => process.exit(code ?? 1));
+} else {
 
 if (platform() !== 'linux') {
   console.error(`BitPanel installs on Linux; this is ${platform()}.
@@ -242,4 +238,5 @@ const child = spawn('bash', ['-c', `set -o pipefail; curl -fsSL ${url} | BITPANE
 });
 child.on('exit', (code) => process.exit(code ?? 1));
 
+}
 }

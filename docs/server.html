@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BitPanel Server</title>
+    <meta name="description" content="Set up BitPanel on a Linux server with one command." />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <a class="back" href="./">&larr; BitPanel</a>
+      <h1>BitPanel Server</h1>
+      <p class="lede">BitPanel on a Linux machine: a VPS, a home server, an old laptop. One command, then the browser does the rest.</p>
+<h2 id="set-up">Set up</h2>
+<div class="cmd"><pre id="c1">npx bitpanel install</pre><button onclick="copyCmd(this, 'c1')">Copy</button></div>
+<p>Run it as your normal user, not root. It installs into <code>$HOME</code> and uses <code>sudo</code> only where a package needs it. Running it again updates; it never duplicates. Read it first if you like: <code>npx bitpanel url | xargs curl -fsSL | less</code>.</p>
+<p>It ends with a URL and a generated password. Open the URL; the setup wizard collects the rest (Tailscale, the Cloudflare tunnel, domains, storage).</p>
+<h2 id="what-you-get">What you get</h2>
+<table><thead><tr><th>Apps</th><th>services (Node, Next.js, Laravel, Python, Go…) under pm2, static sites under nginx, zero-downtime releases</th></tr></thead><tbody><tr><td>Data</td><td>PostgreSQL, PocketBase, S3-compatible storage (Garage)</td></tr><tr><td>Reach</td><td>private over Tailscale; public through a Cloudflare tunnel, with no open ports</td></tr><tr><td>Custom domains</td><td>through the tunnel; the panel adds the DNS record</td></tr><tr><td>Agents</td><td><code>bitp</code>, tokens, owners, phone approvals, an agent in its own Linux user</td></tr></tbody></table>
+<h2 id="where-things-live">Where things live</h2>
+<div class="cmd"><pre id="c2">/srv/bitpanel/{apps,releases,sites,removed}   your apps (new installs)
+~/apps/                                       the panel and system services</pre><button onclick="copyCmd(this, 'c2')">Copy</button></div>
+<p>See <a href="layout.html">layout.md</a>. A server installed before this layout existed moves with <code>bitpanel-layout migrate</code>, one app at a time, with no downtime for apps that use releases.</p>
+<h2 id="update">Update</h2>
+<div class="cmd"><pre id="c3">npx bitpanel update</pre><button onclick="copyCmd(this, 'c3')">Copy</button></div>
+<h2 id="reach-it">Reach it</h2>
+<p>The panel listens on port 3210. From another machine, use the server's Tailscale name (<code>http://&lt;host&gt;:3210</code>) or the address the wizard publishes behind Cloudflare Access. Keep port 3210 closed to the internet.</p>
+      <p class="note">Other setup: <a href="phone-server.html">BitPanel Phone Server</a> · <a href="https://bitpanel.bitroot.in">bitpanel.bitroot.in</a></p>
+    </div>
+    <script>
+      function copyCmd(btn, id) {
+        navigator.clipboard.writeText(document.getElementById(id).innerText).then(() => {
+          const t = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => (btn.textContent = t), 1400);
+        });
+      }
+    </script>
+  </body>
+</html>

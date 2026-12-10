@@ -132,7 +132,6 @@ for (const [why, opts, os] of [
   ['the install is newer', { installed: '99.10.0' }, 'linux'],
   ['the release tag is missing', { installed: '0.0.1', tagMissing: true }, 'linux'],
   ['GitHub does not answer', { installed: '0.0.1', offline: true }, 'linux'],
-  ['this is Termux', { installed: '0.0.1' }, 'android'],
 ] as const) {
   test(`update changes nothing when ${why}`, () => {
     const r = sandbox(opts)('update', os);
@@ -140,6 +139,21 @@ for (const [why, opts, os] of [
     assert.equal(r.ran, '');
   });
 }
+
+test('on Termux, install runs the phone installer pinned to the newest release (BitPanel Phone Server)', () => {
+  const r = sandbox()('install', 'android');
+  assert.equal(r.code, 0, r.out);
+  assert.ok(r.ran.includes(`/v${LATEST}/install-phone.sh`), r.out);
+  assert.ok(!r.ran.includes('/install.sh'), 'never the apt/systemd installer on a phone');
+  assert.ok(r.ran.includes(`BITPANEL_VERSION=${LATEST}`));
+  assert.ok(r.ran.includes('pipefail'));
+});
+
+test('on Termux, update runs the phone installer again (it keeps .env)', () => {
+  const r = sandbox({ installed: '0.0.1' })('update', 'android');
+  assert.equal(r.code, 0, r.out);
+  assert.ok(r.ran.includes(`/v${LATEST}/install-phone.sh`), r.out);
+});
 
 test('update does nothing when already on the newest release', () => {
   const r = sandbox({ installed: LATEST })('update');

@@ -167,6 +167,9 @@ migrate_app() {
   pm2_outside_eco "$src" "$dst"
   pm2_outside_eco "$rsrc" "$rdst"
   rm -f "$src"; [ -L "$rsrc" ] && rm -f "$rsrc"
+  # Again now that the old paths are gone: while the compat links existed the
+  # worktrees' .git files still resolved, so the first repair left them be.
+  repair_worktrees "$dst" "$rdst"
   say "  $n: live from $dst"
 }
 

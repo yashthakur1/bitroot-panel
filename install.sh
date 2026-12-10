@@ -387,9 +387,38 @@ fi
 
 # ─── 6b. the directories every script assumes ────────────────────
 step "Directory layout"
-mkdir -p "$HOME/apps" "$HOME/apps/static" "$HOME/repos" \
+mkdir -p "$HOME/apps" "$HOME/repos" \
 	"$HOME/etc/nginx/sites" "$HOME/.config/bitpanel" "$HOME/.cloudflared"
-step_ok
+# Apps go where paths.env says (docs/layout.md): /srv/bitpanel on a migrated
+# box, else the original ~/apps. Only that layout's folders are made, so a
+# migrated box does not grow an empty ~/apps/static again on every update.
+# A fresh server (no apps yet in ~/apps) starts on the structured layout,
+# /srv/bitpanel, apart from the system. A box that already has apps keeps its
+# layout until `bitpanel-layout migrate` moves them.
+if [ ! -f "$HOME/.config/bitroot-panel/paths.env" ]; then
+	has_apps=""
+	for d in "$HOME"/apps/*/; do
+		[ -d "$d" ] || continue
+		case "$(basename "$d")" in bitroot-panel|bitroot-panel-enterprise|pocketbase|postgres|static) ;; *) has_apps=1 ;; esac
+	done
+	ls -A "$HOME/apps/static" 2>/dev/null | grep -q . && has_apps=1
+	if [ -z "$has_apps" ] && sudo -n true 2>/dev/null; then
+		sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 750 /srv/bitpanel
+		mkdir -p "$HOME/.config/bitroot-panel"
+		printf 'BITPANEL_ROOT=/srv/bitpanel\n' > "$HOME/.config/bitroot-panel/paths.env"
+	fi
+fi
+if [ -f "$HOME/.config/bitroot-panel/paths.env" ]; then
+	# shellcheck disable=SC1091
+	. "$HOME/.config/bitroot-panel/paths.env"
+fi
+if [ -n "${BITPANEL_ROOT:-}" ]; then
+	mkdir -p "$BITPANEL_ROOT/apps" "$BITPANEL_ROOT/releases" "$BITPANEL_ROOT/sites" "$BITPANEL_ROOT/removed"
+	step_ok "apps in $BITPANEL_ROOT"
+else
+	mkdir -p "$HOME/apps/static"
+	step_ok
+fi
 
 # nginx serves the static sites from one config that includes a file per site.
 if [ ! -f "$HOME/etc/nginx/nginx.conf" ]; then
