@@ -33,9 +33,13 @@ export function assertRootDir(dir: unknown): string {
   if (dir === undefined || dir === null || dir === '') return '';
   if (typeof dir !== 'string') throw new ValidationError('invalid root directory');
   const d = dir.trim().replace(/^\.\/+/, '').replace(/\/+$/, '');
+  if (d.startsWith('/') || d.startsWith('~')) {
+    throw new ValidationError(
+      'root directory is a folder inside the repo (like apps/web), not a path on the server; leave it empty when package.json is at the top of the repo',
+    );
+  }
   if (
     d.length > 120 ||
-    d.startsWith('/') ||
     d.split('/').some((part) => part === '..' || part === '') ||
     !/^[A-Za-z0-9._/-]+$/.test(d)
   ) {

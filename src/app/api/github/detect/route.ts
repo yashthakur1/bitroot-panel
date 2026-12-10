@@ -8,6 +8,7 @@ import {
   listConnections,
 } from '@/lib/git-connections';
 import { detectFramework } from '@/lib/detect';
+import { getFacts } from '@/lib/facts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -104,16 +105,22 @@ export async function GET(req: NextRequest) {
       pkg = null;
     }
 
-    return NextResponse.json(
-      detectFramework({
-        pkg,
-        rootFiles,
-        nextConfig: nextConfig ?? undefined,
-        astroConfig: astroConfig ?? undefined,
-        svelteConfig: svelteConfig ?? undefined,
-        nuxtConfig: nuxtConfig ?? undefined,
-      }),
-    );
+    const detection = detectFramework({
+      pkg,
+      rootFiles,
+      nextConfig: nextConfig ?? undefined,
+      astroConfig: astroConfig ?? undefined,
+      svelteConfig: svelteConfig ?? undefined,
+      nuxtConfig: nuxtConfig ?? undefined,
+    });
+    // The incompatible list is about Android's libc. On an ordinary Linux
+    // server sharp, swc and the rest have prebuilt binaries and build fine, so
+    // warning there only stops people deploying things that work. The platform
+    // comes from the machine the panel manages (over ssh in phone mode), not
+    // from the panel's own process.
+    const { platform } = await getFacts();
+    if (platform !== 'android') detection.incompatible = [];
+    return NextResponse.json(detection);
   } catch (e) {
     const status = e instanceof ValidationError ? 400 : 502;
     return NextResponse.json({ error: (e as Error).message }, { status });

@@ -59,3 +59,27 @@ test('record names are what a DNS dashboard asks for', () => {
   assert.equal(recordName('a.b.example.com'), 'a.b');
   assert.equal(recordName('example.com'), '@');
 });
+
+test('two sites syncing in turn leave the file unchanged: no restart loop', () => {
+  // The bug: each sync moved its block to the wildcard, after the other site's,
+  // so the order flipped every time and cloudflared restarted every 5 minutes.
+  let c = withSiteBlock(CONFIG, 'a', ['a.example.in'], 3001);
+  c = withSiteBlock(c, 'b', ['b.example.in', 'www.b.example.in'], 3002);
+  const settled = c;
+  for (let i = 0; i < 3; i++) {
+    c = withSiteBlock(c, 'a', ['a.example.in'], 3001);
+    assert.equal(c, settled, `round ${i}: site a moved`);
+    c = withSiteBlock(c, 'b', ['b.example.in', 'www.b.example.in'], 3002);
+    assert.equal(c, settled, `round ${i}: site b moved`);
+  }
+});
+
+test('a changed block stays where it was', () => {
+  let c = withSiteBlock(CONFIG, 'a', ['a.example.in'], 3001);
+  c = withSiteBlock(c, 'b', ['b.example.in'], 3002);
+  const order = (t: string) => [t.indexOf('bitpanel-domains a begin'), t.indexOf('bitpanel-domains b begin')];
+  const before = order(c);
+  c = withSiteBlock(c, 'a', ['a.example.in', 'www.a.example.in'], 3001);
+  const after = order(c);
+  assert.ok(before[0] < before[1] && after[0] < after[1], 'a still before b');
+});

@@ -56,23 +56,37 @@ export function withSiteBlock(config: string, site: string, domains: string[], p
   const begin = `${MARK} ${site} begin`;
   const end = `${MARK} ${site} end`;
 
-  // Out with the old block, wherever it was.
+  // Out with the old block, remembering where it was: a block that already
+  // exists is rewritten in the same place. Re-inserting it at the wildcard
+  // swapped the order of two sites' blocks on every sync, so the file always
+  // "changed" and cloudflared restarted every five minutes.
   const out: string[] = [];
   let inBlock = false;
+  let was = -1;
+  let wasIndent = '';
   for (const line of lines) {
     const t = line.trim();
-    if (t === begin || t.startsWith(`${begin} `)) { inBlock = true; continue; }
+    if (t === begin || t.startsWith(`${begin} `)) {
+      inBlock = true;
+      if (was < 0) { was = out.length; wasIndent = /^(\s*)/.exec(line)![1]; }
+      continue;
+    }
     if (inBlock && t === end) { inBlock = false; continue; }
     if (!inBlock) out.push(line);
   }
   if (domains.length === 0) return out.join('\n');
 
-  // Before the first wildcard or catch-all rule, at that rule's indent.
-  const at = out.findIndex((l) =>
-    /^\s*-\s+hostname:\s*["']?\*\./.test(l) || /^\s*-\s+service:/.test(l),
-  );
-  if (at < 0) throw new Error('cloudflared config.yml has no ingress catch-all rule to insert before');
-  const indent = /^(\s*)/.exec(out[at])![1];
+  // A new block goes before the first wildcard or catch-all rule, at that
+  // rule's indent.
+  let at = was;
+  let indent = wasIndent;
+  if (at < 0) {
+    at = out.findIndex((l) =>
+      /^\s*-\s+hostname:\s*["']?\*\./.test(l) || /^\s*-\s+service:/.test(l),
+    );
+    if (at < 0) throw new Error('cloudflared config.yml has no ingress catch-all rule to insert before');
+    indent = /^(\s*)/.exec(out[at])![1];
+  }
   const block = [
     `${indent}${begin} (managed by BitPanel, do not edit)`,
     ...domains.flatMap((d) => [`${indent}- hostname: ${d}`, `${indent}  service: http://127.0.0.1:${port}`]),

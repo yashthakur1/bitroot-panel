@@ -987,16 +987,25 @@ const sshRepo = /^(git@|ssh:\/\/)/.test(urlRepo.trim());
             </summary>
             <div className="mt-3 flex flex-col gap-3">
               <div className="flex flex-col">
-                <Label htmlFor="rootdir">Root directory</Label>
+                <Label htmlFor="rootdir">Folder inside the repo <span className="font-normal text-gray-500 dark:text-gray-400">(optional)</span></Label>
                 <Input
                   id="rootdir"
-                  placeholder="(repo root)  e.g. apps/web"
+                  placeholder="empty = repo root · e.g. apps/web"
                   value={rootDir}
                   onChange={(e) => setRootDir(e.target.value)}
+                  aria-invalid={/^\s*[\/~]/.test(rootDir)}
                 />
-                <span className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  Where the app&apos;s package.json is. Install, build and start run there; its .env is the one you edit in the panel.
-                </span>
+                {/^\s*[\/~]/.test(rootDir) ? (
+                  <span className="text-xs text-amber-700 dark:text-amber-400 mt-1">
+                    This is a folder inside the repo, not a path on the server. The panel picks where the app lives.
+                    Leave it empty when package.json is at the top of the repo.
+                  </span>
+                ) : (
+                  <span className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Only for monorepos: the folder in the repo that holds the app&apos;s package.json. Install, build and
+                    start run there. Leave it empty when package.json is at the top of the repo.
+                  </span>
+                )}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="flex flex-col">
