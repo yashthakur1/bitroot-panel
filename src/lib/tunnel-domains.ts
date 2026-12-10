@@ -72,6 +72,11 @@ export function withSiteBlock(config: string, site: string, domains: string[], p
       continue;
     }
     if (inBlock && t === end) { inBlock = false; continue; }
+    // A block holds only hostname/service pairs. The panel's route module
+    // re-renders ingress and keeps one comment per entry, so an end marker can
+    // be lost; then the block ends at the next comment, blank line or
+    // catch-all instead of swallowing the rest of the file.
+    if (inBlock && (t === '' || t.startsWith('#') || /^-\s+service:/.test(t))) inBlock = false;
     if (!inBlock) out.push(line);
   }
   if (domains.length === 0) return out.join('\n');

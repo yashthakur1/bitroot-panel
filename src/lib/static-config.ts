@@ -21,7 +21,7 @@ export interface StaticConfig {
   port: number;
 }
 
-const siteDir = (name: string) => `"$HOME/apps/static/${assertName(name)}"`;
+const siteDir = (name: string) => `"$BP_SITES/${assertName(name)}"`;
 
 export function assertBranch(v: unknown): string {
   const b = typeof v === 'string' ? v.trim() : '';

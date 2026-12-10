@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# bitpanel-layout — move apps out of ~/apps into the structured layout.
+#
+#   bitpanel-layout status
+#   bitpanel-layout migrate [--root DIR] [name...]   default root /srv/bitpanel;
+#                                        names limit it to those apps/sites
+#
+# Before: apps, their releases, static sites and removed apps all lived in
+# ~/apps next to the system services (the panel, postgres, pocketbase).
+# After (docs/layout.md):
+#
+#   /srv/bitpanel/apps/<name>       a service's checkout and .env
+#   /srv/bitpanel/releases/<name>   its zero-downtime releases (git worktrees)
+#   /srv/bitpanel/sites/<name>      a static site: src/, releases/, public
+#   /srv/bitpanel/removed/          what `bitp remove` archived
+#   ~/apps                          system services only; nothing here moves
+#
+# One app at a time: move (a rename on the same disk, so the running process is
+# not disturbed), repair links and git worktrees, start it from the new path,
+# check it answers, then drop the old path. If it does not answer, everything
+# for that app is put back. Safe to run again: apps already moved are skipped.
+set -uo pipefail
+
+OLD="$HOME/apps"
+SYSTEM=" bitroot-panel bitroot-panel-enterprise pocketbase postgres static "
+CONF="$HOME/.config/bitroot-panel"
+PATHS_FILE="$CONF/paths.env"
+PORTS="$HOME/bin/ports.conf"
+ECO="$HOME/ecosystem.config.js"
+NGINX_SITES="$HOME/etc/nginx/sites"
+export PATH="$HOME/bin:$PATH"
+
+say() { printf '%s\n' "$*"; }
+die() { printf '!! %s\n' "$*" >&2; exit 1; }
+
+port_of() { grep -m1 "^$1=" "$PORTS" 2>/dev/null | cut -d= -f2; }
+
+NGINX_CONF="${NGINX_CONF:-$HOME/etc/nginx/nginx.conf}"
+reload_nginx() {
+  nginx -c "$NGINX_CONF" -t >/dev/null 2>&1 || return 1
+  nginx -c "$NGINX_CONF" -s reload >/dev/null 2>&1 || pm2 restart nginx >/dev/null 2>&1
+}
+
+# Answers HTTP at all (any status but a gateway error) within $2 seconds.
+answers() {
+  local port="$1" wait="${2:-45}" code i
+  [ -n "$port" ] || return 0
+  for i in $(seq 1 "$wait"); do
+    code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$port/" || true)
+    case "$code" in 000|502|503|504) sleep 1 ;; *) return 0 ;; esac
+  done
+  return 1
+}
+
+# Rewrite absolute symlinks under $1 from prefix $2 to prefix $3.
+relink() {
+  local dir="$1" from="$2" to="$3" l t
+  [ -d "$dir" ] || return 0
+  while IFS= read -r l; do
+    t=$(readlink "$l")
+    case "$t" in "$from"*) ln -sfn "$to${t#"$from"}" "$l" ;; esac
+  done < <(find "$dir" -type l 2>/dev/null)
+}
+
+# Point ecosystem.config.js entries from prefix $1 to prefix $2.
+eco_rewrite() {
+  [ -f "$ECO" ] || return 0
+  node - "$ECO" "$1" "$2" <<'JS'
+const fs = require('fs');
+const [file, from, to] = process.argv.slice(2);
+delete require.cache[require.resolve(file)];
+const cfg = require(file);
+let n = 0;
+for (const a of cfg.apps || []) {
+  for (const k of ['cwd', 'script']) {
+    if (typeof a[k] === 'string' && (a[k] === from || a[k].startsWith(from + '/'))) { a[k] = to + a[k].slice(from.length); n++; }
+  }
+}
+if (n) fs.writeFileSync(file, 'module.exports = ' + JSON.stringify(cfg, null, 2) + ';\n');
+JS
+}
+
+# pm2 processes outside ecosystem.config.js (cron jobs like platter-sync) whose
+# script or cwd is under $1: start them again from $2. A cron job runs once
+# when it is started; for platter-sync that is an extra, harmless sync.
+pm2_outside_eco() {
+  local from="$1" to="$2"
+  pm2 jlist 2>/dev/null | node -e '
+    const [from, to, eco] = process.argv.slice(1);
+    let names = new Set();
+    try { names = new Set((require(eco).apps || []).map(a => a.name)); } catch {}
+    const list = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    for (const p of list) {
+      const e = p.pm2_env, under = (s) => typeof s === "string" && (s === from || s.startsWith(from + "/"));
+      if (names.has(p.name) || !(under(e.pm_cwd) || under(e.pm_exec_path))) continue;
+      const mv = (s) => under(s) ? to + s.slice(from.length) : s;
+      console.log(JSON.stringify({ name: p.name, script: mv(e.pm_exec_path), cwd: mv(e.pm_cwd), args: e.args || [],
+        cron: e.cron_restart || "", autorestart: e.autorestart !== false, interpreter: e.exec_interpreter || "" }));
+    }' "$from" "$to" "$ECO" | while IFS= read -r j; do
+      local name script cwd cron auto interp
+      name=$(node -e 'console.log(JSON.parse(process.argv[1]).name)' "$j")
+      script=$(node -e 'console.log(JSON.parse(process.argv[1]).script)' "$j")
+      cwd=$(node -e 'console.log(JSON.parse(process.argv[1]).cwd)' "$j")
+      cron=$(node -e 'console.log(JSON.parse(process.argv[1]).cron)' "$j")
+      auto=$(node -e 'console.log(JSON.parse(process.argv[1]).autorestart)' "$j")
+      mapfile -t args < <(node -e 'for (const a of JSON.parse(process.argv[1]).args) console.log(a)' "$j")
+      local opts=(--name "$name" --cwd "$cwd")
+      [ -n "$cron" ] && opts+=(--cron "$cron")
+      [ "$auto" = false ] && opts+=(--no-autorestart)
+      pm2 delete "$name" >/dev/null 2>&1 || true
+      if [ "${#args[@]}" -gt 0 ]; then pm2 start "$script" "${opts[@]}" -- "${args[@]}" >/dev/null
+      else pm2 start "$script" "${opts[@]}" >/dev/null; fi
+      say "    $name: started again from $cwd${cron:+ (cron $cron)}"
+    done
+}
+
+repair_worktrees() {
+  local repo="$1" rel="$2"
+  [ -d "$rel" ] && git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || return 0
+  local wt=()
+  for d in "$rel"/*/; do [ -e "$d/.git" ] && wt+=("${d%/}"); done
+  [ "${#wt[@]}" -gt 0 ] && git -C "$repo" worktree repair "${wt[@]}" >/dev/null 2>&1
+  return 0
+}
+
+restart_app() {
+  local n="$1"
+  # shellcheck disable=SC1090
+  local RELEASES=""; [ -f "$CONF/projects/$n.conf" ] && . "$CONF/projects/$n.conf"
+  if [ "${RELEASES:-}" = 1 ]; then
+    project respawn "$n" >/dev/null 2>&1   # a release switch: no gap in service
+  else
+    pm2 delete "$n" >/dev/null 2>&1 || true
+    pm2 start "$ECO" --only "$n" >/dev/null 2>&1
+  fi
+}
+
+migrate_app() {
+  local n="$1" root="$2"
+  local src="$OLD/$n" dst="$root/apps/$n" rsrc="$OLD/.releases/$n" rdst="$root/releases/$n"
+  local port; port=$(port_of "$n")
+  [ -d "$src" ] && [ ! -L "$src" ] || return 0
+  [ -e "$dst" ] && { say "  $n: $dst already exists, skipped"; return 0; }
+  say "  $n: moving${port:+ (port $port)}"
+
+  mv "$src" "$dst" && ln -s "$dst" "$src" || die "$n: move failed"
+  if [ -d "$rsrc" ] && [ ! -L "$rsrc" ]; then mv "$rsrc" "$rdst" && ln -s "$rdst" "$rsrc"; fi
+  relink "$dst" "$rsrc" "$rdst"; relink "$dst" "$src" "$dst"
+  relink "$rdst" "$rsrc" "$rdst"; relink "$rdst" "$src" "$dst"
+  repair_worktrees "$dst" "$rdst"
+  eco_rewrite "$rsrc" "$rdst"; eco_rewrite "$src" "$dst"
+
+  if pm2 describe "$n" >/dev/null 2>&1; then
+    restart_app "$n"
+    if ! answers "$port"; then
+      say "  $n: did not answer on port $port from the new path — putting it back"
+      eco_rewrite "$rdst" "$rsrc"; eco_rewrite "$dst" "$src"
+      rm -f "$src" "$rsrc"; mv "$dst" "$src"; [ -d "$rdst" ] && mv "$rdst" "$rsrc"
+      relink "$src" "$rdst" "$rsrc"; relink "$src" "$dst" "$src"
+      [ -d "$rsrc" ] && { relink "$rsrc" "$rdst" "$rsrc"; relink "$rsrc" "$dst" "$src"; }
+      repair_worktrees "$src" "$rsrc"
+      mv "$PATHS_FILE" "$PATHS_FILE.hold"; restart_app "$n"; mv "$PATHS_FILE.hold" "$PATHS_FILE"
+      answers "$port" && say "  $n: back at $src and answering" || say "  $n: !! still not answering — check: project logs $n"
+      return 1
+    fi
+  fi
+  pm2_outside_eco "$src" "$dst"
+  pm2_outside_eco "$rsrc" "$rdst"
+  rm -f "$src"; [ -L "$rsrc" ] && rm -f "$rsrc"
+  say "  $n: live from $dst"
+}
+
+migrate_site() {
+  local n="$1" root="$2" src="$OLD/static/$1" dst="$2/sites/$1" vhost="$NGINX_SITES/$1.conf"
+  local port; port=$(port_of "$n")
+  [ -d "$src" ] && [ ! -L "$src" ] || return 0
+  [ -e "$dst" ] && { say "  site $n: $dst already exists, skipped"; return 0; }
+  say "  site $n: moving${port:+ (port $port)}"
+  mv "$src" "$dst" && ln -s "$dst" "$src" || die "site $n: move failed"
+  relink "$dst" "$src" "$dst"
+  if [ -f "$vhost" ]; then
+    cp "$vhost" "$vhost.pre-layout"
+    sed -i "s#$src/#$dst/#g; s#$src;#$dst;#g" "$vhost"
+    reload_nginx || { say "  site $n: nginx rejected the new config"; mv "$vhost.pre-layout" "$vhost"; rm -f "$src"; mv "$dst" "$src"; return 1; }
+  fi
+  if ! answers "$port" 15; then
+    say "  site $n: did not answer — putting it back"
+    [ -f "$vhost.pre-layout" ] && mv "$vhost.pre-layout" "$vhost"
+    rm -f "$src"; mv "$dst" "$src"; relink "$src" "$dst" "$src"
+    reload_nginx || true
+    return 1
+  fi
+  rm -f "$vhost.pre-layout" "$src"
+  say "  site $n: live from $dst"
+}
+
+cmd_status() {
+  [ -f "$PATHS_FILE" ] && . "$PATHS_FILE"
+  if [ -n "${BITPANEL_ROOT:-}" ]; then say "layout: structured, root $BITPANEL_ROOT"; else say "layout: original (~/apps)"; fi
+  local left=()
+  for d in "$OLD"/*/; do n=$(basename "$d"); case "$SYSTEM" in *" $n "*) ;; *) left+=("$n") ;; esac; done
+  for d in "$OLD"/static/*/; do [ -d "$d" ] && left+=("static/$(basename "$d")"); done
+  say "apps still in ~/apps: ${left[*]:-none}"
+}
+
+cmd_migrate() {
+  local root="/srv/bitpanel" only=" "
+  while [ $# -gt 0 ]; do
+    case "$1" in --root) root="$2"; shift 2 ;; *) only="$only$1 "; shift ;; esac
+  done
+  want() { [ "$only" = " " ] || case "$only" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+  [ "$(id -u)" -ne 0 ] || die "run as the panel's user, not root"
+  sudo -n true 2>/dev/null || die "needs passwordless sudo (to create $root)"
+  sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 750 "$root"
+  install -d -m 750 "$root/apps" "$root/releases" "$root/sites" "$root/removed"
+  [ "$(stat -c %d "$OLD")" = "$(stat -c %d "$root")" ] || die "$root is on another disk; a move would copy, not rename"
+
+  local backup; backup="$CONF/layout-backup-$(date -u +%Y%m%dT%H%M%SZ)"
+  mkdir -p "$backup"
+  pm2 save >/dev/null 2>&1; cp "$HOME/.pm2/dump.pm2" "$backup/" 2>/dev/null || true
+  cp "$ECO" "$backup/" 2>/dev/null || true; cp -r "$NGINX_SITES" "$backup/nginx-sites" 2>/dev/null || true
+  say "backup: $backup"
+
+  # The scripts and the panel follow this file from now on; an app not moved
+  # yet is still found in ~/apps (project_dir falls back to it).
+  printf 'BITPANEL_ROOT=%s\n' "$root" > "$PATHS_FILE"
+
+  local failed=0
+  say "services:"
+  for d in "$OLD"/*/; do
+    n=$(basename "$d"); case "$SYSTEM" in *" $n "*) continue ;; esac
+    want "$n" || continue
+    migrate_app "$n" "$root" || failed=$((failed + 1))
+  done
+  say "static sites:"
+  for d in "$OLD"/static/*/; do
+    [ -d "$d" ] && want "$(basename "$d")" && { migrate_site "$(basename "$d")" "$root" || failed=$((failed + 1)); }
+  done
+  if [ "$only" = " " ] && [ -d "$OLD/.removed" ] && [ ! -L "$OLD/.removed" ]; then
+    find "$OLD/.removed" -mindepth 1 -maxdepth 1 -exec mv -t "$root/removed/" {} + 2>/dev/null
+    rmdir "$OLD/.removed" 2>/dev/null || true
+  fi
+  rmdir "$OLD/.releases" 2>/dev/null || true
+  pm2 save >/dev/null 2>&1
+  say ""
+  cmd_status
+  [ "$failed" -eq 0 ] && say "done" || { say "!! $failed app(s) were put back; see above"; return 1; }
+}
+
+case "${1:-}" in
+  status) cmd_status ;;
+  migrate) shift; cmd_migrate "$@" ;;
+  *) say "usage: bitpanel-layout status | migrate [--root DIR] [name...]"; exit 2 ;;
+esac

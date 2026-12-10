@@ -146,15 +146,11 @@ export async function POST(req: NextRequest) {
         { status: 500 },
       );
     }
-    // SIGHUP, not a restart: cloudflared re-reads its ingress rules in place.
-    // Restarting would drop the tunnel carrying this very request, and the
-    // browser would see a Cloudflare 530 even though the change succeeded.
-    const reload = await run("pkill -HUP -x cloudflared || true", 30_000);
-    return NextResponse.json({
-      ok: true,
-      output:
-        `${add.output}\n  cloudflared reloaded${reload.output ? `\n${reload.output}` : ""}`.trim(),
-    });
+    // tunnel-add applies the route itself: through the Traefik edge when the
+    // tunnel already sends this zone there (nothing restarts), else by
+    // restarting cloudflared once. A second HUP here used to restart it again:
+    // cloudflared exits on SIGHUP, it does not reload.
+    return NextResponse.json({ ok: true, output: add.output.trim() });
   } catch (e) {
     const status = e instanceof ValidationError ? 400 : 500;
     return NextResponse.json({ error: (e as Error).message }, { status });
@@ -172,7 +168,6 @@ export async function DELETE(req: NextRequest) {
         { status: 500 },
       );
     }
-    const reload = await run("pkill -HUP -x cloudflared || true", 30_000);
 
     await recordResidue([
       {
@@ -187,7 +182,7 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       output:
-        `${r.output}\n  cloudflared reloaded${reload.output ? `\n${reload.output}` : ""}`.trim(),
+        r.output.trim(),
     });
   } catch (e) {
     const status = e instanceof ValidationError ? 400 : 500;

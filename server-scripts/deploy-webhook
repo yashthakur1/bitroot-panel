@@ -27,8 +27,18 @@ const RUNS = join(CONFIG_DIR, 'pipeline-runs.json');
 // Static sites (server-scripts/static-site) live in ~/apps/static/<name> and
 // deploy with `static-site deploy`; everything else is a `project`. Pipelines
 // name either kind by the same field, so the command is chosen per target.
+// The sites folder: BITPANEL_ROOT/sites on a box with the structured layout
+// (~/.config/bitroot-panel/paths.env), else the original ~/apps/static.
+function sitesDir() {
+  try {
+    const m = readFileSync(join(homedir(), '.config', 'bitroot-panel', 'paths.env'), 'utf8').match(/^BITPANEL_ROOT=(.+)$/m);
+    if (m) return join(m[1].trim().replace(/^["']|["']$/g, ''), 'sites');
+  } catch {}
+  return join(homedir(), 'apps', 'static');
+}
+
 function deployCommand(name) {
-  const staticRc = join(homedir(), 'apps', 'static', name, '.staticrc');
+  const staticRc = join(sitesDir(), name, '.staticrc');
   return existsSync(staticRc) ? ['static-site', ['deploy', name]] : ['project', ['deploy', name]];
 }
 

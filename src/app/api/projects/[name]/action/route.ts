@@ -111,20 +111,20 @@ export async function POST(
       }
 
       const [dirExists, repoExists] = await Promise.all([
-        run(`[ -d "$HOME/apps/${name}" ] && echo yes || true`),
+        run(`[ -d "$BP_APPS/${name}" ] && echo yes || true`),
         run(`[ -d "$HOME/repos/${name}.git" ] && echo yes || true`),
       ]);
 
       if (dirExists.output.includes('yes')) {
         if (deleteFiles) {
-          const rm = await run(`rm -rf "$HOME/apps/${name}"`, 120_000);
+          const rm = await run(`rm -rf "$BP_APPS/${name}"`, 120_000);
           done.push(rm.ok ? '  deleted project files' : '  file deletion failed');
         } else {
           kept.push({
             action: `removed service "${name}"`,
             kind: 'files',
             what: 'Project files were kept',
-            target: `~/apps/${name}`,
+            target: `apps/${name}`,
             hint: 'Delete from the Residue page if you no longer need the code or its .env.',
           });
         }

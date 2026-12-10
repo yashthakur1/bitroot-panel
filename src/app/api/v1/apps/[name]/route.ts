@@ -70,11 +70,11 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ name:
     // folder left in place would keep the app "alive" and block its name.
     const kept = r.ok
       ? await run(
-          `n=${shq(name)}; k="$HOME/apps/.removed/$n-$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$k" && ` +
+          `n=${shq(name)}; k="$BP_REMOVED/$n-$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$k" && ` +
             (tool === 'static-site'
-              ? `{ [ ! -d "$HOME/apps/static/$n" ] || mv "$HOME/apps/static/$n" "$k/site"; }`
-              : `{ [ ! -d "$HOME/apps/$n" ] || mv "$HOME/apps/$n" "$k/app"; } && ` +
-                `{ [ ! -d "$HOME/apps/.releases/$n" ] || mv "$HOME/apps/.releases/$n" "$k/releases"; } && ` +
+              ? `{ [ ! -d "$BP_SITES/$n" ] || mv "$BP_SITES/$n" "$k/site"; }`
+              : `{ [ ! -d "$BP_APPS/$n" ] || mv "$BP_APPS/$n" "$k/app"; } && ` +
+                `{ [ ! -d "$BP_RELEASES/$n" ] || mv "$BP_RELEASES/$n" "$k/releases"; } && ` +
                 `{ [ ! -f "$HOME/.config/bitroot-panel/projects/$n.conf" ] || mv "$HOME/.config/bitroot-panel/projects/$n.conf" "$k/"; }`) +
             ` && echo "$k"`,
           60_000,
@@ -90,7 +90,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ name:
     audit({ actor: c.actor, tokenId: c.tokenId, method: 'BP-REMOVE', path: `bitp ${name}`, detail: r.ok ? 'removed' : 'remove failed', ip: null });
     const where = kept?.ok ? kept.output.trim().split('\n').pop() : null;
     return NextResponse.json(
-      { ok: r.ok, output: r.output, kept: [where ? `files in ${where}` : 'files in ~/apps', 'databases'] },
+      { ok: r.ok, output: r.output, kept: [where ? `files in ${where}` : 'files in the removed folder', 'databases'] },
       { status: r.ok ? 200 : 500 },
     );
   } catch (e) {

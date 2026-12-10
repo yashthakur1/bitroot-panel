@@ -43,6 +43,7 @@
     { "action": "shell", "resource": "$HOME/bin/*", "effect": "deny" },
     { "action": "shell", "resource": "/home/ubuntu/apps/*", "effect": "deny" },
     { "action": "shell", "resource": "~/apps/*", "effect": "deny" },
+    { "action": "shell", "resource": "/srv/bitpanel/*", "effect": "deny" },
     { "action": "shell", "resource": "/home/ubuntu/.opencode/bin/*", "effect": "deny" },
 
     // bitp (or its alias bp) is the way in. Signing in and changing owners are for people.
@@ -58,6 +59,7 @@
     { "action": "shell", "resource": "*/home/ubuntu/apps*", "effect": "deny" },
     { "action": "shell", "resource": "*~/apps*", "effect": "deny" },
     { "action": "shell", "resource": "*$HOME/apps*", "effect": "deny" },
+    { "action": "shell", "resource": "*/srv/bitpanel*", "effect": "deny" },
     { "action": "shell", "resource": "*${HOME}/apps*", "effect": "deny" },
     { "action": "shell", "resource": "*/home/ubuntu/bin*", "effect": "deny" },
     { "action": "shell", "resource": "*~/bin*", "effect": "deny" },
@@ -71,6 +73,7 @@
 
     // Panel, live services, keys and these rules: not to be read or changed.
     { "action": "external_directory", "resource": "~/apps/**", "effect": "deny" },
+    { "action": "external_directory", "resource": "/srv/bitpanel/**", "effect": "deny" },
     { "action": "external_directory", "resource": "~/apps-enterprise/**", "effect": "deny" },
     { "action": "external_directory", "resource": "~/bin/**", "effect": "deny" },
     { "action": "external_directory", "resource": "~/.pm2/**", "effect": "deny" },
@@ -80,6 +83,7 @@
     { "action": "external_directory", "resource": "~/.config/bitpanel/**", "effect": "deny" },
     { "action": "external_directory", "resource": "~/.config/opencode/**", "effect": "deny" },
     { "action": "read", "resource": "~/apps/**", "effect": "deny" },
+    { "action": "read", "resource": "/srv/bitpanel/**", "effect": "deny" },
     { "action": "read", "resource": "~/apps-enterprise/**", "effect": "deny" },
     { "action": "read", "resource": "~/.pm2/**", "effect": "deny" },
     { "action": "read", "resource": "~/.cloudflared/**", "effect": "deny" },
@@ -87,6 +91,7 @@
     { "action": "read", "resource": "~/.config/bitroot-panel/**", "effect": "deny" },
     { "action": "read", "resource": "~/.config/bitpanel/**", "effect": "deny" },
     { "action": "edit", "resource": "~/apps/**", "effect": "deny" },
+    { "action": "edit", "resource": "/srv/bitpanel/**", "effect": "deny" },
     { "action": "edit", "resource": "~/apps-enterprise/**", "effect": "deny" },
     { "action": "edit", "resource": "~/bin/**", "effect": "deny" },
     { "action": "edit", "resource": "~/.config/bitroot-panel/**", "effect": "deny" },

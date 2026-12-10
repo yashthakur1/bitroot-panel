@@ -402,7 +402,12 @@ export interface VerifyResult {
 export interface RouteEffects {
   readConfig(): Promise<string>;
   writeConfig(text: string): Promise<void>;
-  reloadTunnel(): Promise<void>;
+  /**
+   * Make the config just written take effect. Given the hostname that changed,
+   * the real effect can apply it through the Traefik edge instead of restarting
+   * cloudflared (see edgeFor); without one it restarts the tunnel.
+   */
+  reloadTunnel(change?: { hostname: string }): Promise<void>;
   createDns(hostname: string): Promise<void>;
   deleteDns(hostname: string): Promise<void>;
   verify(hostname: string): Promise<VerifyResult>;
@@ -466,7 +471,7 @@ export async function publish(
     dnsCreated = true;
 
     await fx.writeConfig(replaceIngressBlock(before, plan.ingress));
-    await fx.reloadTunnel();
+    await fx.reloadTunnel({ hostname });
 
     const verify = await fx.verify(hostname);
     if (verify.ok) return { ok: true, hostname, unchanged: false, verify };
@@ -510,7 +515,7 @@ async function rollback(
   // halfway leaves exactly the split state it exists to prevent.
   try {
     await fx.writeConfig(previousConfig);
-    await fx.reloadTunnel();
+    await fx.reloadTunnel({ hostname });
   } catch {
     /* reported by the caller's reason; nothing better to do here */
   }
@@ -543,7 +548,7 @@ export async function unpublish(
 
   try {
     await fx.writeConfig(replaceIngressBlock(before, plan.ingress));
-    await fx.reloadTunnel();
+    await fx.reloadTunnel({ hostname });
     await fx.deleteDns(hostname);
     return { ok: true, hostname, unchanged: false };
   } catch (e) {
@@ -800,7 +805,20 @@ export function realEffects(tunnelId: string): RouteEffects {
         throw new RouteError(`could not write the tunnel config: ${r.output}`);
     },
 
-    reloadTunnel: async () => {
+    reloadTunnel: async (change) => {
+      // A restart drops every site on the tunnel, the panel included. When the
+      // tunnel already sends this hostname's zone to the Traefik edge, the
+      // route is a Traefik file instead: live in a second, nothing restarts.
+      if (change) {
+        const text = (await run(`cat "${CONFIG}" 2>/dev/null || true`)).output;
+        const edge = await edgeFor(change.hostname, text);
+        if (edge) {
+          const entry = parseIngress(text).find((e) => e.hostname === change.hostname);
+          await writeEdgeRoute(edge, change.hostname, entry?.service ?? null);
+          await new Promise((res) => setTimeout(res, 1500));
+          return;
+        }
+      }
       const r = await run(
         "pm2 restart cloudflared 2>&1 || cloudflared service restart 2>&1",
         60_000,
@@ -831,4 +849,92 @@ export function realEffects(tunnelId: string): RouteEffects {
 
     verify: verifyHostname,
   };
+}
+
+// ─── the Traefik edge ────────────────────────────────────────────────────────
+//
+// On a box where cloudflared sends a whole zone (*.example.com) to a local
+// Traefik entrypoint, a new hostname in that zone needs no cloudflared change at
+// all: Traefik watches its dynamic folder and picks a route file up in about a
+// second. Publishing used to restart cloudflared, which dropped every site on
+// the tunnel - the panel the operator was using included - for a few seconds.
+//
+// The ingress entry is still written to config.yml, so every page that reads
+// "is this hostname published" from there keeps working, and after the next
+// cloudflared start the explicit rule points at the same service.
+
+const EDGE_DIR = "$HOME/traefik/dynamic";
+
+export interface Edge {
+  entrypoint: string;
+}
+
+/** Pure: does a wildcard ingress rule send this hostname to 127.0.0.1:<port>? */
+export function wildcardPort(hostname: string, config: string): number | null {
+  const parent = hostname.split(".").slice(1).join(".");
+  if (!parent.includes(".")) return null;
+  const rule = parseIngress(config).find(
+    (e) => e.hostname?.replace(/^["']|["']$/g, "") === `*.${parent}`,
+  );
+  const m = rule?.service.match(/^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)\/?$/);
+  return m ? Number(m[1]) : null;
+}
+
+/** Pure: the Traefik entrypoint listening on 127.0.0.1:<port>, from traefik.yml. */
+export function entrypointFor(traefikYml: string, port: number): string | null {
+  let current: string | null = null;
+  let inEntry = false;
+  for (const raw of traefikYml.split("\n")) {
+    if (/^entryPoints:/.test(raw)) { inEntry = true; continue; }
+    if (inEntry && /^\S/.test(raw)) inEntry = false;
+    if (!inEntry) continue;
+    const name = raw.match(/^ {2}([A-Za-z0-9_-]+):\s*$/);
+    if (name) { current = name[1]; continue; }
+    const addr = raw.match(/address:\s*["']?(?:127\.0\.0\.1|localhost)?:(\d+)["']?/);
+    if (current && addr && Number(addr[1]) === port) return current;
+  }
+  return null;
+}
+
+async function edgeFor(hostname: string, config: string): Promise<Edge | null> {
+  // One label under the zone: what both the wildcard and a plain Host() cover.
+  if (hostname.split(".").length < 3) return null;
+  const port = wildcardPort(hostname, config);
+  if (!port) return null;
+  const t = await run(`test -d "${EDGE_DIR}" && cat "$HOME/traefik/traefik.yml" 2>/dev/null || true`);
+  const entrypoint = t.output ? entrypointFor(t.output, port) : null;
+  return entrypoint ? { entrypoint } : null;
+}
+
+/** Pure: the Traefik route file for one hostname. */
+export function edgeRouteFile(edge: Edge, hostname: string, service: string): string {
+  const id = `bp-route-${hostname.replace(/[^a-z0-9]+/gi, "-")}`;
+  return [
+    `# ${hostname} - written by BitPanel (lib/routes.ts); removed when the route is.`,
+    "http:",
+    "  routers:",
+    `    ${id}:`,
+    `      entryPoints: [${edge.entrypoint}]`,
+    `      rule: "Host(\`${hostname}\`)"`,
+    // Above the enterprise sandbox's catch-all (priority 1), below its own
+    // /__bpe/ paths (1000).
+    "      priority: 100",
+    `      service: ${id}`,
+    "  services:",
+    `    ${id}:`,
+    "      loadBalancer:",
+    "        servers:",
+    `          - url: "${service}"`,
+    "",
+  ].join("\n");
+}
+
+async function writeEdgeRoute(edge: Edge, hostname: string, service: string | null): Promise<void> {
+  const file = `${EDGE_DIR}/bp-route-${hostname.replace(/[^a-z0-9]+/gi, "-")}.yml`;
+  if (!service) {
+    await run(`rm -f "${file}"`);
+    return;
+  }
+  const r = await runWithInput(`cat > "${file}.tmp" && mv "${file}.tmp" "${file}"`, edgeRouteFile(edge, hostname, service));
+  if (!r.ok) throw new RouteError(`could not write the Traefik route: ${r.output}`);
 }

@@ -30,7 +30,7 @@ const b64 = (s: string) => Buffer.from(s, 'base64').toString('utf8');
 export async function readAppState(name: string, wanted?: Pick<BpSpec, 'databases' | 'domains'>): Promise<AppState> {
   // One shell call. Each field is base64, so no value can break the format.
   const r = await run(
-    `n=${shq(name)}; d="$HOME/apps/$n"; [ -d "$d" ] || d="$HOME/Downloads/$n"; ` +
+    `n=${shq(name)}; d="$BP_APPS/$n"; [ -d "$d" ] || d="$HOME/apps/$n"; [ -d "$d" ] || d="$HOME/Downloads/$n"; ` +
       `e() { printf '%s=' "$1"; printf '%s' "$2" | base64 | tr -d '\\n'; echo; }; ` +
       `if [ -d "$d" ]; then e EXISTS 1; else e EXISTS ''; fi; ` +
       `e SOURCE "$(git -C "$d" remote get-url origin 2>/dev/null)"; ` +
@@ -41,7 +41,7 @@ export async function readAppState(name: string, wanted?: Pick<BpSpec, 'database
       `e COMMIT "$([ -d "$d" ] && project commit "$n" 2>/dev/null)"; ` +
       `e PENDING "$(cat ${PENDING}/"$n".env 2>/dev/null)"; ` +
       // A static site lives in ~/apps/static/<name>, its checkout in src/.
-      `s="$HOME/apps/static/$n"; if [ -d "$s" ]; then e TYPE static; ` +
+      `s="$BP_SITES/$n"; if [ -d "$s" ]; then e TYPE static; ` +
       `BUILD_CMD=''; OUT_DIR=''; [ -f "$s/.staticrc" ] && . "$s/.staticrc"; ` +
       `e SBUILD "$BUILD_CMD"; e SOUT "$OUT_DIR"; e SSOURCE "$(git -C "$s/src" remote get-url origin 2>/dev/null)"; ` +
       // The live commit is the live release's (after a rollback it is not HEAD):
@@ -156,6 +156,6 @@ async function extras(
 
 /** The script that manages this app: static-site for static sites, project for the rest. */
 export async function toolFor(name: string): Promise<'static-site' | 'project'> {
-  const r = await run(`[ -d "$HOME/apps/static/"${shq(name)} ] && echo static || true`);
+  const r = await run(`[ -d "$BP_SITES/"${shq(name)} ] && echo static || true`);
   return r.output.trim() === 'static' ? 'static-site' : 'project';
 }

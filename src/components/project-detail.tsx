@@ -169,7 +169,7 @@ export default function ProjectDetail({
           name={name}
           kind="project"
           hosts={project?.url ? [project.url.replace('https://', '')] : []}
-          filesPath={`~/apps/${name}`}
+          filesPath={`apps/${name}`}
           repoPath={`~/repos/${name}.git`}
           busy={busyAction === 'remove'}
           onCancel={() => setConfirmRemove(false)}

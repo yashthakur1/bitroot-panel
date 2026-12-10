@@ -133,7 +133,7 @@ export default function StaticSiteDetail({ name }: { name: string }) {
           name={name}
           kind="static site"
           hosts={(site?.urls ?? []).map((u) => u.replace("https://", ""))}
-          filesPath={`~/apps/static/${name}`}
+          filesPath={`sites/${name}`}
           busy={busy === "remove"}
           onCancel={() => setConfirmRemove(false)}
           onConfirm={(opts) => remove(opts)}
@@ -253,7 +253,7 @@ export default function StaticSiteDetail({ name }: { name: string }) {
         <div className="px-4 py-3 flex justify-between flex-wrap gap-2">
           <span className="text-gray-700 dark:text-gray-300">Served from</span>
           <span className="font-mono text-gray-800 dark:text-gray-200">
-            ~/apps/static/{name}/public
+            sites/{name}/public
           </span>
         </div>
       </div>

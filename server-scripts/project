@@ -5,10 +5,21 @@
 
 set -e
 
-# Deployed services live under ~/apps alongside git-push apps and ~/apps/static
+# Deployed services live in $BP_APPS, static sites in $BP_SITES
 # sites. (Older projects lived in ~/Downloads; project_dir falls back there so
 # anything not yet migrated keeps working.)
-PROJECTS_DIR="$HOME/apps"
+# Where apps live (docs/layout.md). A box migrated to the structured layout has
+# ~/.config/bitroot-panel/paths.env with BITPANEL_ROOT=/srv/bitpanel; without it,
+# the original layout under ~/apps. The panel reads the same file.
+[ -f "$HOME/.config/bitroot-panel/paths.env" ] && . "$HOME/.config/bitroot-panel/paths.env"
+if [ -n "${BITPANEL_ROOT:-}" ]; then
+  BP_APPS="$BITPANEL_ROOT/apps"; BP_RELEASES="$BITPANEL_ROOT/releases"
+  BP_SITES="$BITPANEL_ROOT/sites"; BP_REMOVED="$BITPANEL_ROOT/removed"
+else
+  BP_APPS="$HOME/apps"; BP_RELEASES="$HOME/apps/.releases"
+  BP_SITES="$HOME/apps/static"; BP_REMOVED="$HOME/apps/.removed"
+fi
+PROJECTS_DIR="$BP_APPS"
 LEGACY_PROJECTS_DIR="$HOME/Downloads"
 BIN_DIR="$HOME/bin"
 PORTS_CONF="$BIN_DIR/ports.conf"
@@ -26,10 +37,12 @@ require_name() {
 }
 
 project_dir() {
-  if [ ! -d "$PROJECTS_DIR/$1" ] && [ -d "$LEGACY_PROJECTS_DIR/$1" ]; then
-    echo "$LEGACY_PROJECTS_DIR/$1"
-  else
-    echo "$PROJECTS_DIR/$1"
+  # The structured layout first; then the original ~/apps (a box part-way
+  # through migrating); then ~/Downloads, where the oldest installs kept them.
+  if [ -d "$PROJECTS_DIR/$1" ]; then echo "$PROJECTS_DIR/$1"
+  elif [ -d "$HOME/apps/$1" ] && [ "$PROJECTS_DIR" != "$HOME/apps" ]; then echo "$HOME/apps/$1"
+  elif [ -d "$LEGACY_PROJECTS_DIR/$1" ]; then echo "$LEGACY_PROJECTS_DIR/$1"
+  else echo "$PROJECTS_DIR/$1"
   fi
 }
 
@@ -237,7 +250,7 @@ link_env() {
 #      nginx back, and stops <name>-next.
 # Traffic always has a healthy upstream, the pm2 name stays <name>, and the
 # last KEEP_RELEASES builds stay on disk for `project rollback`.
-RELEASES_DIR="$HOME/apps/.releases"
+RELEASES_DIR="$BP_RELEASES"
 NGINX_SITES="$HOME/etc/nginx/sites"
 NGINX_CONF="${NGINX_CONF:-$HOME/etc/nginx/nginx.conf}"
 KEEP_RELEASES=3
@@ -787,8 +800,11 @@ JSEOF
   if [ "$tunnelflag" = "--no-tunnel" ]; then
     echo "  skipping tunnel route (internal / Tailscale only)"
   else
-    tunnel_add_route "$name" "$port"
-    restart_cloudflared
+    # tunnel-add: DNS, the ingress entry and a check that it answers, applied
+    # through the Traefik edge when the tunnel already sends this zone there,
+    # so creating an app does not restart cloudflared (which drops every site,
+    # the panel included).
+    tunnel-add "$name" "$port" || echo "  !! the public route did not come up; the app runs, retry from Routes"
   fi
 
   # 7. summary
@@ -836,7 +852,7 @@ cmd_deploy() {
   # its .staticrc, and there is no pm2 process to restart. Without this the
   # push-to-deploy webhook, which only ever calls `project deploy`, reported
   # "project directory not found" for every static site.
-  if [ -f "$HOME/apps/static/$name/.staticrc" ]; then
+  if [ -f "$BP_SITES/$name/.staticrc" ]; then
     exec static-site deploy "$name"
   fi
 
@@ -922,8 +938,7 @@ cmd_remove() {
   # 2. remove tunnel route. Restart cloudflared only when there was one: the
   # restart drops every public site for a moment, and a private app has none.
   if grep -q "hostname: ${name}.${DOMAIN_SUFFIX}\$" "$CLOUDFLARE_CONFIG" 2>/dev/null; then
-    tunnel_remove_route "$name"
-    restart_cloudflared
+    tunnel-remove "$name" || echo "  !! could not remove the route for $name; see Routes"
   else
     echo "  no tunnel route for $name; cloudflared left alone"
   fi
@@ -997,7 +1012,7 @@ cmd_deploy_bg() {
   local name="$1" id log
   require_name "$name"
   is_panel_stack "$name" && die "$name is part of the panel itself; update it with \`npx bitpanel@latest update\`, not a deploy"
-  [ -d "$(project_dir "$name")" ] || [ -f "$HOME/apps/static/$name/.staticrc" ] || die "no service called $name"
+  [ -d "$(project_dir "$name")" ] || [ -f "$BP_SITES/$name/.staticrc" ] || die "no service called $name"
   # Take the lock here, before answering, and pass the open descriptor to the
   # runner: checking and letting the runner lock later leaves a window in which
   # a second click starts a second deploy.

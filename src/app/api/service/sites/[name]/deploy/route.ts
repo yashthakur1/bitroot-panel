@@ -22,7 +22,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ nam
   const by = typeof body.by === 'string' ? body.by.slice(0, 120) : 'client';
   const pipeline = (await listPipelines()).find((p) => p.project === name);
 
-  const dir = `"$HOME/apps/static/${name}"`;
+  const dir = `"$BP_SITES/${name}"`;
   const source = runStream(`flock -n ${dir}/.deploy.lock static-site deploy ${shq(name)} 2>&1 || exit 1`, 900_000);
 
   // Tee: the portal reads the stream live, and the full text is recorded once

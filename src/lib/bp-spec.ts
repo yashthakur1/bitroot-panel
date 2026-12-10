@@ -83,7 +83,7 @@ const LATER: Record<string, string> = {};
 // projects route, plus the panels themselves.
 export const RESERVED = new Set([
   'cloudflared', 'deploy-webhook', 'bitroot-panel', 'bitroot-panel-enterprise', 'nginx', 'pocketbase', 'garage', 'postgres',
-  // ~/apps/static holds every static site; an app by that name would shadow it.
+  // The sites folder holds every static site; an app by that name would shadow it.
   'static', 'postgres-backup', 'pm2-logrotate',
 ]);
 

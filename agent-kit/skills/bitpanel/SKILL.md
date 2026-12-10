@@ -12,7 +12,7 @@ The panel checks every `bitp` command, records it, and asks a person when needed
 
 1. Use `bitp` for everything that runs on the server. Do not use `pm2`, `project`,
    `nginx`, `cloudflared`, `docker`, `systemctl` or `sudo`. They are blocked.
-2. Do not read or change `~/apps`, `~/apps-enterprise`, `~/bin`, `~/.pm2`,
+2. Do not read or change `/srv/bitpanel`, `~/apps`, `~/apps-enterprise`, `~/bin`, `~/.pm2`,
    `~/.cloudflared`, `~/.config/bitroot-panel` or `~/.config/bitpanel`.
    They belong to the panel and to live services.
 3. Never put a secret value in a file, in git, in a command line, or in your reply.

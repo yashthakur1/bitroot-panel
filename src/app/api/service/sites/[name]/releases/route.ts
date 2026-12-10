@@ -31,7 +31,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ nam
     if (!target) throw new ValidationError('that build is no longer on the server');
     if (target.current) return NextResponse.json({ ok: true, release: id });
 
-    const dir = `"$HOME/apps/static/${name}"`;
+    const dir = `"$BP_SITES/${name}"`;
     const r = await run(`flock -n ${dir}/.deploy.lock static-site rollback ${shq(name)} ${shq(id)} 2>&1`, 30_000);
     const subject = await run(`cd ${dir}/src && git log -1 --format=%s ${shq(target.sha)} 2>/dev/null || true`);
     const pipeline = (await listPipelines()).find((p) => p.project === name);

@@ -14,7 +14,18 @@ if [ -d "$REPO" ]; then
   echo "app '$NAME' already exists at $REPO"
   exit 1
 fi
-mkdir -p "$HOME/repos" "$HOME/apps/$NAME"
+# Where apps live (docs/layout.md). A box migrated to the structured layout has
+# ~/.config/bitroot-panel/paths.env with BITPANEL_ROOT=/srv/bitpanel; without it,
+# the original layout under ~/apps. The panel reads the same file.
+[ -f "$HOME/.config/bitroot-panel/paths.env" ] && . "$HOME/.config/bitroot-panel/paths.env"
+if [ -n "${BITPANEL_ROOT:-}" ]; then
+  BP_APPS="$BITPANEL_ROOT/apps"; BP_RELEASES="$BITPANEL_ROOT/releases"
+  BP_SITES="$BITPANEL_ROOT/sites"; BP_REMOVED="$BITPANEL_ROOT/removed"
+else
+  BP_APPS="$HOME/apps"; BP_RELEASES="$HOME/apps/.releases"
+  BP_SITES="$HOME/apps/static"; BP_REMOVED="$HOME/apps/.removed"
+fi
+mkdir -p "$HOME/repos" "$BP_APPS/$NAME"
 git init --bare -b main "$REPO" >/dev/null
 echo "$PORT" > "$REPO/PORT"
 cp "$HOME/bin/post-receive-template" "$REPO/hooks/post-receive"

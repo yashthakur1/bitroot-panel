@@ -12,7 +12,18 @@
 # see src/lib/custom-domains.ts.
 set -e
 
-SITES_DIR="$HOME/apps/static"
+# Where apps live (docs/layout.md). A box migrated to the structured layout has
+# ~/.config/bitroot-panel/paths.env with BITPANEL_ROOT=/srv/bitpanel; without it,
+# the original layout under ~/apps. The panel reads the same file.
+[ -f "$HOME/.config/bitroot-panel/paths.env" ] && . "$HOME/.config/bitroot-panel/paths.env"
+if [ -n "${BITPANEL_ROOT:-}" ]; then
+  BP_APPS="$BITPANEL_ROOT/apps"; BP_RELEASES="$BITPANEL_ROOT/releases"
+  BP_SITES="$BITPANEL_ROOT/sites"; BP_REMOVED="$BITPANEL_ROOT/removed"
+else
+  BP_APPS="$HOME/apps"; BP_RELEASES="$HOME/apps/.releases"
+  BP_SITES="$HOME/apps/static"; BP_REMOVED="$HOME/apps/.removed"
+fi
+SITES_DIR="$BP_SITES"
 NGINX_SITES="$HOME/etc/nginx/sites"
 PORTS_CONF="$HOME/bin/ports.conf"
 # Same zone the panel uses; override in the environment rather than editing here.
@@ -270,11 +281,9 @@ cmd_create() {
   if [ "$tunnelflag" = "--no-tunnel" ]; then
     echo "  skipping tunnel route (private)"
   else
-    tunnel-add "$name" "$port" >/dev/null 2>&1 || echo "  (tunnel route already present)"
-    # cloudflared has no in-place reload: SIGHUP makes it exit, pm2 starts it
-    # again with the new ingress, and every tunnelled site (the panel too)
-    # drops for a couple of seconds.
-    pkill -HUP -x cloudflared 2>/dev/null || true
+    # tunnel-add applies the route itself (through the Traefik edge when the
+    # tunnel already sends this zone there, so nothing restarts).
+    tunnel-add "$name" "$port" || echo "  !! the public route did not come up; retry from Routes"
     echo "  published at https://$name.$DOMAIN_SUFFIX"
   fi
   echo "=== setup complete ==="
@@ -309,9 +318,10 @@ cmd_remove() {
   echo "=== removing $name ==="
   rm -f "$NGINX_SITES/$name.conf"
   reload_nginx
-  # Restart cloudflared only for a real route: it drops every public site for a moment.
+  # Only a real route needs removing; tunnel-remove applies it without a
+  # cloudflared restart where the Traefik edge covers the zone.
   if grep -q "hostname: ${name}.${DOMAIN_SUFFIX}\$" "$HOME/.cloudflared/config.yml" 2>/dev/null; then
-    tunnel-remove "$name" >/dev/null 2>&1 && { pkill -HUP -x cloudflared 2>/dev/null || true; }
+    tunnel-remove "$name" || echo "  !! could not remove the route for $name; see Routes"
   else
     echo "  no tunnel route for $name; cloudflared left alone"
   fi

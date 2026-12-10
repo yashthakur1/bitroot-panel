@@ -246,7 +246,7 @@ export default function StaticSitesPage({ initialTab }: { initialTab?: string })
                 <div className="px-4 py-3 flex justify-between flex-wrap gap-2">
                   <span className="text-gray-700 dark:text-gray-300">Published files</span>
                   <span className="font-mono text-gray-800 dark:text-gray-200">
-                    ~/apps/static/&lt;name&gt;/public
+                    sites/&lt;name&gt;/public
                   </span>
                 </div>
                 <div className="px-4 py-3 flex justify-between flex-wrap gap-2">

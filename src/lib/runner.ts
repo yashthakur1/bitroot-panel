@@ -77,10 +77,25 @@ export function childEnv(base: NodeJS.ProcessEnv = process.env, dir = process.cw
   return env;
 }
 
+/**
+ * Where apps live, as shell variables every command can use: $BP_APPS,
+ * $BP_RELEASES, $BP_SITES, $BP_REMOVED. A box migrated to the structured
+ * layout has ~/.config/bitroot-panel/paths.env (BITPANEL_ROOT=/srv/bitpanel);
+ * without it, the original layout under ~/apps. server-scripts read the same
+ * file, so the panel and the scripts cannot disagree. System services (the
+ * panel, postgres, pocketbase) are not apps and do not move.
+ */
+export const PATHS_SH =
+  // `[ -f ] &&`: in POSIX sh a `.` of a missing file ends the whole shell.
+  '[ -f "$HOME/.config/bitroot-panel/paths.env" ] && . "$HOME/.config/bitroot-panel/paths.env"; ' +
+  'if [ -n "${BITPANEL_ROOT:-}" ]; then BP_APPS="$BITPANEL_ROOT/apps"; BP_RELEASES="$BITPANEL_ROOT/releases"; ' +
+  'BP_SITES="$BITPANEL_ROOT/sites"; BP_REMOVED="$BITPANEL_ROOT/removed"; ' +
+  'else BP_APPS="$HOME/apps"; BP_RELEASES="$HOME/apps/.releases"; BP_SITES="$HOME/apps/static"; BP_REMOVED="$HOME/apps/.removed"; fi; ';
+
 export function run(command: string, timeoutMs = 30_000): Promise<RunResult> {
   // `export` rather than a prefix assignment: a prefix only works before a
   // simple command, and would be a syntax error before `for`/`if`/`while`.
-  const wrapped = `export PATH="$HOME/bin:$PATH"; ${command}`;
+  const wrapped = `export PATH="$HOME/bin:$PATH"; ${PATHS_SH}${command}`;
   const argv = buildArgv(wrapped);
 
   return new Promise((resolve) => {
@@ -109,7 +124,7 @@ export function runWithInput(
   input: string,
   timeoutMs = 30_000,
 ): Promise<RunResult> {
-  const wrapped = `export PATH="$HOME/bin:$PATH"; ${command}`;
+  const wrapped = `export PATH="$HOME/bin:$PATH"; ${PATHS_SH}${command}`;
   const argv = buildArgv(wrapped);
 
   return new Promise((resolve) => {
@@ -203,7 +218,7 @@ export function readHomeFile(relativePath: string): ReadableStream<Uint8Array> {
 export function runStream(command: string, timeoutMs = 600_000): ReadableStream<Uint8Array> {
   // `export` rather than a prefix assignment: a prefix only works before a
   // simple command, and would be a syntax error before `for`/`if`/`while`.
-  const wrapped = `export PATH="$HOME/bin:$PATH"; ${command}`;
+  const wrapped = `export PATH="$HOME/bin:$PATH"; ${PATHS_SH}${command}`;
   const argv = buildArgv(wrapped);
   const child = spawn(argv[0], argv.slice(1), { env: childEnv() });
 

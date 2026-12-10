@@ -24,7 +24,7 @@ import { shq } from './validate';
 // Same lookup as `project_dir` in server-scripts/project: services live under
 // ~/apps, and anything not yet migrated falls back to ~/Downloads.
 export const projectDir = (name: string) =>
-  `d="$HOME/apps/${name}"; [ -d "$d" ] || d="$HOME/Downloads/${name}"`;
+  `d="$BP_APPS/${name}"; [ -d "$d" ] || d="$HOME/apps/${name}"; [ -d "$d" ] || d="$HOME/Downloads/${name}"`;
 
 export type EnvChange = { key: string; value: string | null };
 

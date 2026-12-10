@@ -67,14 +67,14 @@ export async function POST(
       }
 
       if (deleteFiles) {
-        const rm = await run(`rm -rf "$HOME/apps/static/${name}"`, 120_000);
+        const rm = await run(`rm -rf "$BP_SITES/${name}"`, 120_000);
         done.push(rm.ok ? '  deleted source and built files' : '  file deletion failed');
       } else {
         kept.push({
           action: `removed static site "${name}"`,
           kind: 'files',
           what: 'Source and built files were kept',
-          target: `~/apps/static/${name}`,
+          target: `sites/${name}`,
           hint: 'Delete from the Residue page to reclaim the space.',
         });
       }

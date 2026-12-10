@@ -26,9 +26,9 @@ const SCAN = [
   'echo "##project_dirs"',
   'for d in "$HOME"/Downloads/*/; do [ -d "$d" ] || continue; printf "%s|%s\\n" "$(basename "$d")" "$(du -sh "$d" 2>/dev/null | cut -f1)"; done',
   'echo "##app_dirs"',
-  'for d in "$HOME"/apps/*/; do [ -d "$d" ] || continue; n=$(basename "$d"); [ "$n" = "static" ] && continue; printf "%s|%s\\n" "$n" "$(du -sh "$d" 2>/dev/null | cut -f1)"; done',
+  'for d in "$BP_APPS"/*/; do [ -d "$d" ] || continue; n=$(basename "$d"); [ "$n" = "static" ] && continue; printf "%s|%s\\n" "$n" "$(du -sh "$d" 2>/dev/null | cut -f1)"; done',
   'echo "##remotes"',
-  'for d in "$HOME"/Downloads/*/ "$HOME"/apps/*/; do [ -d "$d.git" ] || [ -d "$d/.git" ] || continue; printf "%s|%s\\n" "$(basename "$d")" "$(git -C "$d" remote get-url origin 2>/dev/null)"; done',
+  'for d in "$HOME"/Downloads/*/ "$BP_APPS"/*/; do [ -d "$d.git" ] || [ -d "$d/.git" ] || continue; printf "%s|%s\\n" "$(basename "$d")" "$(git -C "$d" remote get-url origin 2>/dev/null)"; done',
   'echo "##repos"',
   'for d in "$HOME"/repos/*.git; do [ -d "$d" ] || continue; printf "%s|%s\\n" "$(basename "$d" .git)" "$(du -sh "$d" 2>/dev/null | cut -f1)"; done',
   'echo "##backups"',
@@ -49,7 +49,7 @@ const SCAN = [
   'echo "##tmp"',
   'for e in "$HOME"/tmp/*; do [ -e "$e" ] || continue; printf "%s|%s\\n" "$(basename "$e")" "$(du -sh "$e" 2>/dev/null | cut -f1)"; done',
   'echo "##static_dirs"',
-  'for d in "$HOME"/apps/static/*/; do [ -d "$d" ] || continue; n=$(basename "$d"); [ -f "$HOME/etc/nginx/sites/$n.conf" ] && continue; printf "%s|%s\\n" "$n" "$(du -sh "$d" 2>/dev/null | cut -f1)"; done',
+  'for d in "$BP_SITES"/*/; do [ -d "$d" ] || continue; n=$(basename "$d"); [ -f "$HOME/etc/nginx/sites/$n.conf" ] && continue; printf "%s|%s\\n" "$n" "$(du -sh "$d" 2>/dev/null | cut -f1)"; done',
   'echo "##dnscreated"',
   'cat "$HOME/.config/bitpanel/dns-created.txt" 2>/dev/null || true',
   'echo "##routes"',
@@ -147,13 +147,13 @@ export async function GET() {
     items.push({
       id: `appdir-${name}`,
       category: "Orphaned app files",
-      label: `~/apps/${name}`,
+      label: `apps/${name}`,
       detail: `Deployed via git push but no pm2 process is registered for it. ${backedUp(name)}`,
       size: size ?? "?",
       action: {
         type: "rm-app-dir",
         target: name,
-        danger: `Permanently deletes ~/apps/${name} including its .env`,
+        danger: `Permanently deletes apps/${name} including its .env`,
       },
       hint: "If this was a git-push app, its deploy repo under ~/repos may also be listed below.",
     });
@@ -166,14 +166,14 @@ export async function GET() {
     items.push({
       id: `staticdir-${name}`,
       category: "Orphaned static sites",
-      label: `~/apps/static/${name}`,
+      label: `sites/${name}`,
       detail: `Removed from nginx, so nothing serves it — the source and built files remain. ${backedUp(name)}`,
       size: size ?? "?",
       hint: "Deleting frees the space; keeping it lets you re-create the site without cloning again.",
       action: {
         type: "rm-static-dir",
         target: name,
-        danger: `Permanently deletes ~/apps/static/${name} (source and build output)`,
+        danger: `Permanently deletes sites/${name} (source and build output)`,
       },
     });
   }
@@ -191,7 +191,7 @@ export async function GET() {
       id: `repo-${name}`,
       category: "Orphaned deploy repos",
       label: `~/repos/${name}.git`,
-      detail: "Bare git remote whose working copy under ~/apps is gone.",
+      detail: "Bare git remote whose working copy is gone.",
       size: size ?? "?",
       action: {
         type: "rm-repo",
@@ -386,9 +386,9 @@ export async function GET() {
 
 const CLEANUPS: Record<string, (target: string) => string> = {
   "rm-project-dir": (t) => `rm -rf "$HOME/Downloads/${t}"`,
-  "rm-app-dir": (t) => `rm -rf "$HOME/apps/${t}"`,
+  "rm-app-dir": (t) => `rm -rf "$BP_APPS/${t}"`,
   "rm-repo": (t) => `rm -rf "$HOME/repos/${t}.git"`,
-  "rm-static-dir": (t) => `rm -rf "$HOME/apps/static/${t}"`,
+  "rm-static-dir": (t) => `rm -rf "$BP_SITES/${t}"`,
   "rm-tmp": (t) => `rm -rf "$HOME/tmp/"${shq(t)}`,
   "deregister-port": (t) => `sed -i "/^${t}=/d" "$HOME/bin/ports.conf"`,
   "rm-backup": (t) => `rm -f "$HOME/backups/"${shq(t)}`,

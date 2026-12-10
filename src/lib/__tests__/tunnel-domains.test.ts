@@ -83,3 +83,14 @@ test('a changed block stays where it was', () => {
   const after = order(c);
   assert.ok(before[0] < before[1] && after[0] < after[1], 'a still before b');
 });
+
+test('a block whose end marker was lost stops at the next comment, not at the end of the file', () => {
+  let c = withSiteBlock(CONFIG, 'a', ['a.example.in'], 3001);
+  c = withSiteBlock(c, 'b', ['b.example.in'], 3002);
+  const lost = c.replace(/^.*bitpanel-domains a end.*\n/m, '');
+  const again = withSiteBlock(lost, 'a', ['a.example.in'], 3001);
+  assert.ok(again.includes('b.example.in'), "b's block survives");
+  assert.ok(again.includes('http_status:404'), 'the catch-all survives');
+  assert.ok(again.includes('*.example.club'), 'the wildcard survives');
+  assert.equal(again.split('a.example.in').length, 2, 'a appears once');
+});
